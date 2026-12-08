@@ -772,9 +772,10 @@ class UnitreeB2BagRecorderManager:
                                     continue
                                 ax, ay, az = struct.unpack_from("<ddd", blob, off + 200)
                                 g = math.sqrt(ax * ax + ay * ay + az * az)
-                                if 1.0 < g < 30.0:
+                                # Support both m/s^2 (~9.81) and normalized g (~1.0), plus upside-down IMU mounting (az < 0)
+                                if 0.5 < g < 30.0:
                                     pitch = math.degrees(math.atan2(-ax, math.sqrt(ay * ay + az * az)))
-                                    roll = math.degrees(math.atan2(ay, az))
+                                    roll = math.degrees(math.atan2(ay if az >= 0 else -ay, abs(az)))
                                     imu_rolls.append(roll)
                                     imu_pitches.append(pitch)
                                     imu_acc_norms.append(g)
@@ -853,7 +854,7 @@ class UnitreeB2BagRecorderManager:
             imu_stats["init_roll_deg"] = round(avg_r, 2)
             imu_stats["init_pitch_deg"] = round(avg_p, 2)
             imu_stats["init_tilt_deg"] = round(tilt, 2)
-            imu_stats["init_still"] = (std_g < 0.35)
+            imu_stats["init_still"] = ((std_g / avg_g) < 0.035) if avg_g > 0.1 else False
 
         heavy_in_bag = sorted(t for t in db_topic_names if t in HEAVY_DERIVED_TOPICS)
         rtk_topics = {
