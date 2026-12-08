@@ -26,6 +26,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from perf_monitor import PerfLogRecorder
 
 # Configuration
 DEFAULT_PORT = 8080
@@ -1102,6 +1103,12 @@ class UnitreeB2BagRecorderManager:
 
 
 recorder_mgr = UnitreeB2BagRecorderManager()
+perf_mgr = PerfLogRecorder(
+    base_dir=Path(BASE_DIR),
+    docker_container=DOCKER_CONTAINER,
+    ros_setup_cmd=ROS_SETUP_CMD,
+    pcds_base=HOST_WS / "pcds",
+)
 
 
 class UnitreeB2RequestHandler(BaseHTTPRequestHandler):
@@ -1261,14 +1268,35 @@ class UnitreeB2RequestHandler(BaseHTTPRequestHandler):
 
         # API: Mapping Monitor Status
         if path == "/api/monitor/status":
-            self.send_json(monitor_get_status())
+            self.send_json(perf_mgr.get_status())
             return
 
         # API: Mapping Monitor Report
         if path == "/api/monitor/report":
             sess = params.get("session", [""])[0].strip()
-            sname, text = monitor_read_report(sess)
+            sname, text = perf_mgr.read_report(sess)
             self.send_json({"success": bool(text), "session": sname, "report": text})
+            return
+
+        # API: Download Performance & Log Archive as ZIP
+        if path == "/api/monitor/download":
+            sess = params.get("session", [""])[0].strip()
+            temp_dir, zip_path = perf_mgr.build_zip(sess)
+            if not zip_path:
+                self.send_error(404, "Performance session not found")
+                return
+            try:
+                zip_size = os.path.getsize(zip_path)
+                zip_filename = os.path.basename(zip_path)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="{zip_filename}"')
+                self.send_header("Content-Length", str(zip_size))
+                self.end_headers()
+                with open(zip_path, "rb") as zf:
+                    shutil.copyfileobj(zf, self.wfile, length=64 * 1024)
+            finally:
+                shutil.rmtree(temp_dir, ignore_errors=True)
             return
 
         self.send_error(404, "Not Found")
@@ -1323,125 +1351,42 @@ class UnitreeB2RequestHandler(BaseHTTPRequestHandler):
             self.send_json({"success": success, "message": msg})
             return
 
-        # API: Mapping Monitor Start
+        # API: Performance & Log Monitor Start
         if path == "/api/monitor/start":
-            map_name = req_json.get("map_name", "").strip()
-            cmd = [str(MONITOR_BASE / "start.sh")]
-            if map_name:
-                cmd.append(map_name)
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-            ok = (res.returncode == 0)
-            self.send_json({"success": ok, "message": (res.stdout + res.stderr).strip()})
+            sess_name = (req_json.get("session_name") or req_json.get("map_name") or "").strip()
+            interval_sec = req_json.get("interval_sec", 1.0)
+            capture_ros = req_json.get("capture_ros", True)
+            linked_bag = (req_json.get("linked_bag") or "").strip()
+            ok, msg, data = perf_mgr.start(
+                session_name=sess_name,
+                interval_sec=interval_sec,
+                capture_ros=capture_ros,
+                linked_bag=linked_bag,
+            )
+            self.send_json({"success": ok, "message": msg, "data": data})
             return
 
-        # API: Mapping Monitor Stop
+        # API: Performance & Log Monitor Stop
         if path == "/api/monitor/stop":
-            map_name = req_json.get("map_name", "").strip()
-            cmd = [str(MONITOR_BASE / "stop.sh")]
-            if map_name:
-                cmd.append(map_name)
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-            ok = (res.returncode == 0)
-            sname, text = monitor_read_report("")
+            ok, msg, data = perf_mgr.stop()
+            data = data or {}
             self.send_json({
                 "success": ok,
-                "message": (res.stdout + res.stderr).strip(),
-                "session": sname,
-                "report": text,
+                "message": msg,
+                "session": data.get("session"),
+                "report": data.get("report", ""),
+                "meta": data.get("meta"),
             })
             return
 
-        # API: Mapping Monitor Analyze Existing Map
-        if path == "/api/monitor/analyze":
-            map_name = req_json.get("map_name", "").strip()
-            if not map_name or ".." in map_name or "/" in map_name:
-                self.send_json({"success": False, "message": "请选择或输入有效地图名"})
-                return
-            res = subprocess.run([str(MONITOR_BASE / "analyze.sh"), map_name], capture_output=True, text=True, timeout=60)
-            ok = (res.returncode == 0)
-            sname, text = monitor_read_report("")
-            self.send_json({
-                "success": ok,
-                "message": (res.stdout + res.stderr).strip(),
-                "session": sname,
-                "report": text or res.stdout,
-            })
+        # API: Delete Performance & Log Session
+        if path == "/api/monitor/delete":
+            sess = (req_json.get("session") or req_json.get("name") or "").strip()
+            ok, msg = perf_mgr.delete_session(sess)
+            self.send_json({"success": ok, "message": msg})
             return
 
         self.send_error(404, "Not Found")
-
-
-
-MONITOR_BASE = Path("/home/teamhd/mapping_monitor")
-PCDS_BASE = HOST_WS / "pcds"
-
-
-def monitor_get_status():
-    pid_file = MONITOR_BASE / ".monitor.pid"
-    cur_file = MONITOR_BASE / ".current_session"
-    running = False
-    pid = None
-    session_dir = None
-    latest = None
-    if pid_file.exists():
-        try:
-            pid = int(pid_file.read_text().strip())
-            os.kill(pid, 0)
-            running = True
-        except Exception:
-            running = False
-            pid = None
-    if running and cur_file.exists():
-        try:
-            session_dir = cur_file.read_text().strip()
-            lf = Path(session_dir) / "latest.json"
-            if lf.exists():
-                latest = json.loads(lf.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-
-    reports = []
-    sess_root = MONITOR_BASE / "sessions"
-    if sess_root.exists():
-        for d in sorted(sess_root.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
-            if d.is_dir() and (d / "summary.md").exists():
-                reports.append(d.name)
-            if len(reports) >= 20:
-                break
-
-    maps = []
-    if PCDS_BASE.exists():
-        for d in sorted(PCDS_BASE.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
-            if d.is_dir() and d.name not in ("recordings",) and not d.name.startswith("."):
-                maps.append(d.name)
-
-    return {
-        "running": running,
-        "pid": pid,
-        "session_dir": session_dir,
-        "latest": latest,
-        "reports": reports,
-        "maps": maps,
-    }
-
-
-def monitor_read_report(session_name=""):
-    sess_root = MONITOR_BASE / "sessions"
-    if not sess_root.exists():
-        return None, ""
-    target = None
-    if session_name and ".." not in session_name and "/" not in session_name:
-        cand = sess_root / session_name / "summary.md"
-        if cand.exists():
-            target = cand
-    if target is None:
-        cands = [d / "summary.md" for d in sess_root.iterdir() if d.is_dir() and (d / "summary.md").exists()]
-        if cands:
-            cands.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-            target = cands[0]
-    if target is None:
-        return None, ""
-    return target.parent.name, target.read_text(encoding="utf-8")
 
 
 def run_server(port=DEFAULT_PORT):
@@ -1459,6 +1404,7 @@ def run_server(port=DEFAULT_PORT):
     def sig_handler(sig, frame):
         print("\n[Server] Shutting down gracefully...")
         recorder_mgr.stop_recording()
+        perf_mgr.stop()
         threading.Thread(target=httpd.shutdown).start()
 
     signal.signal(signal.SIGINT, sig_handler)

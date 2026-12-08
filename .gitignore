@@ -4,3 +4,4 @@ __pycache__/
 *.log
 *.bak*
 .DS_Store
+perf_sessions/
