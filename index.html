@@ -475,6 +475,65 @@
     }
     .q-metric-label { font-size: 0.74rem; color: #64748b; }
     .q-metric-val { font-size: 0.95rem; font-weight: 700; color: #0f172a; font-family: monospace; margin-top: 2px; }
+
+    /* Per-Core CPU Grid */
+    .cores-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    @media (max-width: 600px) {
+      .cores-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    .core-card {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      padding: 7px 9px;
+      color: #e2e8f0;
+    }
+    .core-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 0.76rem;
+      margin-bottom: 4px;
+    }
+    .core-name { font-weight: 700; color: #94a3b8; font-family: monospace; }
+    .core-pct { font-weight: 700; font-family: monospace; font-size: 0.85rem; }
+    .core-bar-bg {
+      height: 6px;
+      background: #1e293b;
+      border-radius: 3px;
+      overflow: hidden;
+      margin-bottom: 3px;
+    }
+    .core-bar-fill {
+      height: 100%;
+      width: 0%;
+      transition: width 0.25s ease, background-color 0.25s ease;
+    }
+    .core-mhz { font-size: 0.68rem; color: #64748b; font-family: monospace; text-align: right; }
+    .procs-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      font-size: 0.75rem;
+      color: #cbd5e1;
+    }
+    .proc-pill {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 3px 7px;
+      font-family: monospace;
+    }
   </style>
 </head>
 <body>
@@ -491,63 +550,80 @@
     </div>
 
 
-    <!-- RK3588 Mapping Performance & Summary Monitor Card -->
+    <!-- Orin NX Performance & Mapping/Navigation Log Monitor Card -->
     <div class="card" id="mapping-monitor-card" style="border: 1px solid #2d4a6f;">
       <div class="card-title">
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-          <span>📊 RK3588 建图 / 导航性能总结记录</span>
+          <span>📊 建图 / 导航日志与性能监控 (Orin NX)</span>
           <span id="mon-badge" class="badge badge-warn">未记录</span>
         </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="btn btn-primary btn-sm" id="btn-mon-start" onclick="startMappingMonitor()">▶ 开始记录</button>
-          <button class="btn btn-danger btn-sm" id="btn-mon-stop" onclick="stopMappingMonitor()" disabled>⏹ 结束并生成总结</button>
+          <button class="btn btn-primary btn-sm" id="btn-mon-start" onclick="startMappingMonitor()">▶ 开始记录性能与日志</button>
+          <button class="btn btn-danger btn-sm" id="btn-mon-stop" onclick="stopMappingMonitor()" disabled>⏹ 停止并生成归档</button>
         </div>
       </div>
 
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px;">
-        <input type="text" id="mon-map-name" placeholder="可选：指定地图名（留空则停止时自动识别新地图）"
-               style="flex: 1; min-width: 190px; padding: 8px 10px; border-radius: 6px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: 13px;">
-        <select id="mon-map-select" style="padding: 8px 10px; border-radius: 6px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: 13px;">
-          <option value="">-- 选择已有地图 --</option>
+        <input type="text" id="mon-session-name" placeholder="可选：会话名称（留空自动生成 perf_时间）"
+               style="flex: 1; min-width: 180px; padding: 7px 10px; border-radius: 6px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: 13px;">
+        <select id="mon-interval" style="padding: 7px 10px; border-radius: 6px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: 13px;">
+          <option value="0.5">0.5s 采样</option>
+          <option value="1" selected>1s 采样 (推荐)</option>
+          <option value="2">2s 采样</option>
         </select>
-        <button class="btn btn-secondary btn-sm" onclick="analyzeSelectedMap()">📐 仅分析该地图</button>
+        <label style="display:flex; align-items:center; gap:5px; font-size:12px; color:#334155; cursor:pointer;">
+          <input type="checkbox" id="mon-capture-ros" checked> 抓 /rosout 与导航/建图状态
+        </label>
+        <label style="display:flex; align-items:center; gap:5px; font-size:12px; color:#334155; cursor:pointer;">
+          <input type="checkbox" id="mon-sync-bag" checked> 录包时同步启停
+        </label>
       </div>
 
       <div class="telemetry-bar" style="margin-bottom: 10px;">
         <div class="telem-item">
-          <span class="telem-label">整机/大核 CPU</span>
+          <span class="telem-label">整机 CPU / 负载</span>
           <span class="telem-val" id="mon-cpu">-- / --</span>
         </div>
         <div class="telem-item">
-          <span class="telem-label">内存 / 温度</span>
-          <span class="telem-val" id="mon-mem-temp">-- / --</span>
+          <span class="telem-label">内存 / GPU</span>
+          <span class="telem-val" id="mon-mem-gpu">-- / --</span>
         </div>
         <div class="telem-item">
-          <span class="telem-label">雷达帧率/点数</span>
-          <span class="telem-val" id="mon-lidar">--</span>
+          <span class="telem-label">CPU / TJ 温度</span>
+          <span class="telem-val" id="mon-temp">-- / --</span>
         </div>
         <div class="telem-item">
-          <span class="telem-label">Point-LIO/定位</span>
-          <span class="telem-val" id="mon-lio">--</span>
+          <span class="telem-label">磁盘写 / 读</span>
+          <span class="telem-val" id="mon-disk">-- / --</span>
         </div>
         <div class="telem-item">
-          <span class="telem-label" id="mon-pgo-label">PGO / 规控状态</span>
-          <span class="telem-val" id="mon-pgo">--</span>
+          <span class="telem-label">ROS 状态抓包</span>
+          <span class="telem-val" id="mon-ros-cap">待命</span>
         </div>
+      </div>
+
+      <!-- Per-Core 8-Core Live Bars -->
+      <div class="cores-grid" id="mon-cores-grid"></div>
+
+      <!-- Hot / Key Processes Strip -->
+      <div class="procs-strip" id="mon-procs-box">
+        <span style="color:#64748b;">热点进程监控将在记录开始后实时显示...</span>
       </div>
 
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 6px;">
         <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-          <span style="font-size: 12px; color: #94a3b8;">历史报告:</span>
+          <span style="font-size: 12px; color: #64748b;">历史归档:</span>
           <select id="mon-report-select" onchange="loadMonitorReport(this.value)"
                   style="padding: 5px 8px; border-radius: 6px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: 12px;">
-            <option value="">暂无报告</option>
+            <option value="">暂无归档</option>
           </select>
+          <a id="btn-mon-dl" href="#" class="btn btn-primary btn-sm" style="display:none;" download>⬇️ 下载归档 ZIP</a>
+          <button id="btn-mon-del" class="btn btn-danger btn-sm" style="display:none;" onclick="deleteMonitorSession()">🗑️ 删除</button>
         </div>
         <button class="btn btn-secondary btn-sm" onclick="copyMonitorReport()">📋 一键复制总结</button>
       </div>
 
-      <pre id="monitor-report-box" style="margin: 0; padding: 10px; border-radius: 8px; background: #0b1220; border: 1px solid #1e293b; color: #cbd5e1; font-size: 12px; line-height: 1.5; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word;">点击“开始记录”后，去正常建图或运行导航；完成后点“结束并生成总结”，即可自动识别模式并输出总结报告。</pre>
+      <pre id="monitor-report-box" style="margin: 0; padding: 10px; border-radius: 8px; background: #0b1220; border: 1px solid #1e293b; color: #cbd5e1; font-size: 12px; line-height: 1.5; max-height: 280px; overflow: auto; white-space: pre-wrap; word-break: break-word;">可随时独立点击“开始记录性能与日志”（或在录制 rosbag 时自动同步启停）。停止后将自动生成各核使用率统计、热点进程、增量建图/导航/驱动日志及 YAML 配置归档包。</pre>
     </div>
 
     <!-- Real-time Navigation Radar Visualizer Card -->
@@ -1221,6 +1297,10 @@
         if (data.success) {
           isRecording = true;
           startStillnessCountdown();
+          const syncBag = document.getElementById('mon-sync-bag')?.checked;
+          if (syncBag && !monIsRunning) {
+            await startMappingMonitor(data.data?.bag_name || bagName, true);
+          }
           await fetchStatus();
           fetchBags();
         } else {
@@ -1328,6 +1408,9 @@
         const res = await fetch('/api/stop', { method: 'POST' });
         const data = await res.json();
         if (data.success) {
+          if (monLinkedToBag && monIsRunning) {
+            await stopMappingMonitor(true);
+          }
           resetBagName();
           await fetchStatus();
           fetchBags();
@@ -1902,31 +1985,74 @@
 
 
     let monLastReportList = '';
-    let monLastMapsList = '';
+    let monIsRunning = false;
+    let monLinkedToBag = false;
+
+    function renderCoresGrid(coresPct, coresMhz) {
+      const grid = document.getElementById('mon-cores-grid');
+      if (!grid) return;
+      if (!Array.isArray(coresPct) || coresPct.length === 0) {
+        if (!grid.innerHTML) {
+          let emptyHtml = '';
+          for (let i = 0; i < 8; i++) {
+            emptyHtml += `
+              <div class="core-card">
+                <div class="core-head"><span class="core-name">CPU${i}</span><span class="core-pct" style="color:#64748b;">--%</span></div>
+                <div class="core-bar-bg"><div class="core-bar-fill" style="width:0%; background:#334155;"></div></div>
+                <div class="core-mhz">-- MHz</div>
+              </div>`;
+          }
+          grid.innerHTML = emptyHtml;
+        }
+        return;
+      }
+      let html = '';
+      coresPct.forEach((pct, i) => {
+        const val = Math.max(0, Math.min(100, Number(pct) || 0));
+        const color = val >= 85 ? '#ef4444' : (val >= 60 ? '#f59e0b' : '#22c55e');
+        const mhz = (Array.isArray(coresMhz) && coresMhz[i]) ? `${coresMhz[i]} MHz` : '-- MHz';
+        html += `
+          <div class="core-card">
+            <div class="core-head"><span class="core-name">CPU${i}</span><span class="core-pct" style="color:${color};">${val.toFixed(1)}%</span></div>
+            <div class="core-bar-bg"><div class="core-bar-fill" style="width:${val}%; background:${color};"></div></div>
+            <div class="core-mhz">${mhz}</div>
+          </div>`;
+      });
+      grid.innerHTML = html;
+    }
+
+    function updateMonitorSessionButtons(sessName) {
+      const dl = document.getElementById('btn-mon-dl');
+      const del = document.getElementById('btn-mon-del');
+      if (!dl || !del) return;
+      if (sessName) {
+        dl.href = `/api/monitor/download?session=${encodeURIComponent(sessName)}`;
+        dl.style.display = 'inline-flex';
+        del.style.display = 'inline-flex';
+      } else {
+        dl.style.display = 'none';
+        del.style.display = 'none';
+      }
+    }
 
     async function fetchMonitorStatus() {
       try {
         const resp = await fetch('/api/monitor/status');
         const data = await resp.json();
-        const monCard = document.getElementById('mapping-monitor-card');
-        if (monCard && data.available === false) {
-          monCard.style.display = 'none';
-          return;
-        } else if (monCard) {
-          monCard.style.display = '';
-        }
         const badge = document.getElementById('mon-badge');
         const btnStart = document.getElementById('btn-mon-start');
         const btnStop = document.getElementById('btn-mon-stop');
 
+        monIsRunning = !!data.running;
         if (data.running) {
-          const el = data.latest ? `${data.latest.elapsed_s}s` : '启动中';
-          const mLabel = data.latest && data.latest.mode === 'navigation' ? '导航记录中' : (data.latest && data.latest.mode === 'mapping' ? '建图记录中' : '正在记录');
+          const el = data.elapsed_s !== undefined ? `${data.elapsed_s}s` : '启动中';
+          const linkNote = data.linked_bag ? ` · 联动:${data.linked_bag}` : '';
           badge.className = 'badge badge-online';
-          badge.textContent = `● ${mLabel} (${el})`;
+          badge.textContent = `● 记录中 (${el}${linkNote})`;
           btnStart.disabled = true;
           btnStop.disabled = false;
         } else {
+          monLinkedToBag = false;
           badge.className = 'badge badge-warn';
           badge.textContent = '未记录';
           btnStart.disabled = false;
@@ -1935,51 +2061,49 @@
 
         if (data.latest) {
           const d = data.latest;
-          document.getElementById('mon-cpu').textContent = `${d.cpu_total_pct}% / 大核 ${d.cpu_big_pct}%`;
-          document.getElementById('mon-mem-temp').textContent = `${d.mem_used_gb}GB / ${d.soc_temp_c}°C`;
-          document.getElementById('mon-lidar').textContent = `${d.lidar_hz}Hz (${Math.round(d.lidar_pts_per_frame)}点)`;
-          document.getElementById('mon-lio').textContent = `${d.pointlio_cpu_pct}% / ${d.lio_hz}Hz`;
-          if (d.mode === 'navigation') {
-            document.getElementById('mon-pgo-label').textContent = '规控 CPU / 速度 / 状态';
-            const stShort = (d.nav_state || 'unknown').replace('location_ready:', '');
-            document.getElementById('mon-pgo').textContent = `${d.planner_cpu_pct || 0}% | ${d.speed_mps || 0}m/s | ${stShort}`;
-          } else {
-            document.getElementById('mon-pgo-label').textContent = 'PGO / 规控状态';
-            document.getElementById('mon-pgo').textContent = `${d.pgo_cpu_pct}% / ${d.pgo_state}`;
+          document.getElementById('mon-cpu').textContent = `${d.cpu_total_pct}% / load ${d.load_1m}`;
+          const gpuTxt = (d.gpu_pct !== null && d.gpu_pct !== undefined) ? `GPU ${d.gpu_pct}%` : 'GPU --';
+          document.getElementById('mon-mem-gpu').textContent = `${d.mem_used_gb}/${d.mem_total_gb}G | ${gpuTxt}`;
+          const tc = d.temp_cpu_c !== null && d.temp_cpu_c !== undefined ? `${d.temp_cpu_c}°C` : '--';
+          const tt = d.temp_tj_c !== null && d.temp_tj_c !== undefined ? `${d.temp_tj_c}°C` : '--';
+          document.getElementById('mon-temp').textContent = `${tc} / ${tt}`;
+          document.getElementById('mon-disk').textContent = `W:${d.disk_write_mbs} / R:${d.disk_read_mbs} MB/s`;
+          document.getElementById('mon-ros-cap').textContent = d.ros_capture_active ? '● 抓包运行中' : '未启用/待命';
+          renderCoresGrid(d.cpu_cores_pct, d.cpu_cores_mhz);
+
+          const pbox = document.getElementById('mon-procs-box');
+          if (pbox && Array.isArray(d.top_procs) && d.top_procs.length > 0) {
+            pbox.innerHTML = d.top_procs.map(p => {
+              const hi = p.cpu_pct >= 60 ? 'border-color:#f59e0b; color:#fde68a;' : '';
+              return `<span class="proc-pill" style="${hi}">${p.label}: <b>${p.cpu_pct}%</b> | M:${p.mem_pct}% | C${p.psr}</span>`;
+            }).join('');
           }
+        } else {
+          renderCoresGrid([], []);
         }
 
-        const mapsKey = (data.maps || []).join(',');
-        if (mapsKey !== monLastMapsList) {
-          monLastMapsList = mapsKey;
-          const sel = document.getElementById('mon-map-select');
-          const curVal = sel.value;
-          sel.innerHTML = '<option value="">-- 选择已有地图 --</option>';
-          (data.maps || []).forEach(m => {
-            const opt = document.createElement('option');
-            opt.value = m;
-            opt.textContent = m;
-            sel.appendChild(opt);
-          });
-          if (curVal) sel.value = curVal;
-        }
-
-        const repKey = (data.reports || []).join(',');
+        const sessions = data.sessions || [];
+        const repKey = sessions.map(s => `${s.name}:${s.size_str}`).join(',');
         if (repKey !== monLastReportList) {
           monLastReportList = repKey;
           const sel = document.getElementById('mon-report-select');
           const curVal = sel.value;
-          sel.innerHTML = (data.reports && data.reports.length) ? '' : '<option value="">暂无报告</option>';
-          (data.reports || []).forEach(r => {
+          sel.innerHTML = sessions.length ? '' : '<option value="">暂无归档</option>';
+          sessions.forEach(s => {
             const opt = document.createElement('option');
-            opt.value = r;
-            opt.textContent = r;
+            opt.value = s.name;
+            const durTxt = s.duration_s !== null && s.duration_s !== undefined ? `${s.duration_s}s` : '';
+            opt.textContent = `${s.name} (${durTxt} · ${s.size_str})`;
             sel.appendChild(opt);
           });
-          if (curVal && (data.reports || []).includes(curVal)) {
+          if (curVal && sessions.some(s => s.name === curVal)) {
             sel.value = curVal;
-          } else if (data.reports && data.reports.length) {
-            loadMonitorReport(data.reports[0]);
+            updateMonitorSessionButtons(curVal);
+          } else if (sessions.length) {
+            sel.value = sessions[0].name;
+            loadMonitorReport(sessions[0].name);
+          } else {
+            updateMonitorSessionButtons('');
           }
         }
       } catch (e) {
@@ -1988,17 +2112,11 @@
     }
 
     async function loadMonitorReport(sessionName) {
+      updateMonitorSessionButtons(sessionName);
       if (!sessionName) return;
       try {
         const resp = await fetch('/api/monitor/report?session=' + encodeURIComponent(sessionName));
         const data = await resp.json();
-        const monCard = document.getElementById('mapping-monitor-card');
-        if (monCard && data.available === false) {
-          monCard.style.display = 'none';
-          return;
-        } else if (monCard) {
-          monCard.style.display = '';
-        }
         if (data.success && data.report) {
           document.getElementById('monitor-report-box').textContent = data.report;
         }
@@ -2007,58 +2125,73 @@
       }
     }
 
-    async function startMappingMonitor() {
-      const mapName = document.getElementById('mon-map-name').value.trim();
+    async function startMappingMonitor(linkedBag = '', silent = false) {
+      const sessName = linkedBag ? '' : (document.getElementById('mon-session-name')?.value.trim() || '');
+      const intervalSec = parseFloat(document.getElementById('mon-interval')?.value || '1');
+      const captureRos = document.getElementById('mon-capture-ros')?.checked ?? true;
       const resp = await fetch('/api/monitor/start', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({map_name: mapName})
+        body: JSON.stringify({
+          session_name: sessName,
+          interval_sec: intervalSec,
+          capture_ros: captureRos,
+          linked_bag: linkedBag || ''
+        })
       });
       const data = await resp.json();
-      if (!data.success) {
+      if (data.success) {
+        monIsRunning = true;
+        monLinkedToBag = !!linkedBag;
+      } else if (!silent) {
         alert('启动记录失败: ' + data.message);
       }
       fetchMonitorStatus();
     }
 
-    async function stopMappingMonitor() {
-      const mapName = document.getElementById('mon-map-name').value.trim();
+    async function stopMappingMonitor(silent = false) {
       const box = document.getElementById('monitor-report-box');
-      box.textContent = '正在停止记录并解析点云地图，请稍候（大地图约需 2~5 秒）...';
+      box.textContent = '正在停止采样并收集增量日志、YAML配置与 ROS 状态，请稍候...';
       const resp = await fetch('/api/monitor/stop', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({map_name: mapName})
+        body: JSON.stringify({})
       });
       const data = await resp.json();
+      monIsRunning = false;
+      monLinkedToBag = false;
       if (data.report) {
         box.textContent = data.report;
-      } else {
+      } else if (!silent) {
         box.textContent = data.message || '停止完成，但未生成报告。';
       }
       monLastReportList = '';
-      fetchMonitorStatus();
+      await fetchMonitorStatus();
+      if (data.session) {
+        const sel = document.getElementById('mon-report-select');
+        if (sel) sel.value = data.session;
+        updateMonitorSessionButtons(data.session);
+      }
     }
 
-    async function analyzeSelectedMap() {
-      const typed = document.getElementById('mon-map-name').value.trim();
-      const picked = document.getElementById('mon-map-select').value;
-      const mapName = typed || picked;
-      if (!mapName) {
-        alert('请先输入地图名或从下拉框选择一个已有地图');
-        return;
-      }
-      const box = document.getElementById('monitor-report-box');
-      box.textContent = `正在分析地图 ${mapName}，请稍候...`;
-      const resp = await fetch('/api/monitor/analyze', {
+    async function deleteMonitorSession() {
+      const sel = document.getElementById('mon-report-select');
+      const sess = sel ? sel.value : '';
+      if (!sess) return;
+      if (!confirm(`确定要彻底删除性能与日志归档 [${sess}] 吗？`)) return;
+      const resp = await fetch('/api/monitor/delete', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({map_name: mapName})
+        body: JSON.stringify({ session: sess })
       });
       const data = await resp.json();
-      box.textContent = data.report || data.message || '分析失败';
-      monLastReportList = '';
-      fetchMonitorStatus();
+      if (data.success) {
+        monLastReportList = '';
+        document.getElementById('monitor-report-box').textContent = '归档已删除。';
+        await fetchMonitorStatus();
+      } else {
+        alert('删除失败: ' + data.message);
+      }
     }
 
     function copyMonitorReport() {
@@ -2097,7 +2230,7 @@
       initMQTT();
       setInterval(fetchStatus, 1500);
       fetchMonitorStatus();
-      setInterval(fetchMonitorStatus, 2000);
+      setInterval(fetchMonitorStatus, 1000);
     });
   </script>
 </body>
