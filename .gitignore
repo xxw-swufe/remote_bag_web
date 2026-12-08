@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+*.pid
+*.log
+*.bak*
+.DS_Store

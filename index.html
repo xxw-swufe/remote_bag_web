@@ -1,0 +1,2084 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Unitree B2 ROS 2 录包与导航诊断看板</title>
+  <script src="/static/mqtt.min.js"></script>
+  <style>
+    :root {
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --danger: #dc2626;
+      --danger-hover: #b91c1c;
+      --success: #16a34a;
+      --bg: #f1f5f9;
+      --card-bg: #ffffff;
+      --text: #0f172a;
+      --text-muted: #64748b;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 12px;
+      padding-bottom: 90px;
+    }
+    .container { max-width: 920px; margin: 0 auto; }
+    .header {
+      background: var(--card-bg);
+      border-radius: 12px;
+      padding: 16px 20px;
+      margin-bottom: 12px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .header-title h1 { font-size: 1.25rem; font-weight: 700; color: #1e293b; display: flex; align-items: center; gap: 8px; }
+    .header-sub { font-size: 0.82rem; color: var(--text-muted); margin-top: 2px; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .badge-online { background: #dcfce7; color: #15803d; }
+    .badge-warn { background: #fef3c7; color: #b45309; }
+    .badge-recording {
+      background: #fee2e2;
+      color: #b91c1c;
+      animation: pulse 1.5s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+    .card {
+      background: var(--card-bg);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 12px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    }
+    .card-title {
+      font-size: 1rem;
+      font-weight: 600;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      touch-action: manipulation;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary { background: var(--primary); color: white; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-danger { background: var(--danger); color: white; }
+    .btn-danger:hover { background: var(--danger-hover); }
+    .btn-success { background: var(--success); color: white; }
+    .btn-secondary { background: #e2e8f0; color: #334155; }
+    .btn-secondary:hover { background: #cbd5e1; }
+    .btn-sm { padding: 5px 12px; font-size: 0.82rem; border-radius: 6px; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .input-group { margin-bottom: 12px; }
+    .input-label { display: block; font-size: 0.85rem; font-weight: 500; color: #475569; margin-bottom: 4px; }
+    .input-text {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.95rem;
+      outline: none;
+      transition: border-color 0.15s;
+      background: white;
+    }
+    .input-text:focus { border-color: var(--primary); }
+    
+    /* Recording Banner */
+    .rec-status-box {
+      border: 2px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 14px;
+      background: #f8fafc;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .rec-status-box.active {
+      border-color: #ef4444;
+      background: #fff5f5;
+    }
+    .timer-display {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .rec-status-box.active .timer-display { color: #dc2626; }
+
+    /* Telemetry strip */
+    .telemetry-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+      gap: 8px;
+      background: #0f172a;
+      padding: 10px 12px;
+      border-radius: 8px;
+      margin-bottom: 10px;
+      color: #e2e8f0;
+    }
+    .telem-item { display: flex; flex-direction: column; }
+    .telem-label { font-size: 0.72rem; color: #94a3b8; }
+    .telem-val { font-size: 0.88rem; font-weight: 700; font-family: monospace; color: #38bdf8; word-break: break-all; }
+
+    /* Radar Canvas Wrap */
+    .radar-canvas-wrap {
+      position: relative;
+      background: #090d16;
+      border-radius: 10px;
+      border: 1px solid #1e293b;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    #nav-radar-canvas {
+      width: 100%;
+      height: 380px;
+      display: block;
+      cursor: grab;
+    }
+    #nav-radar-canvas:active { cursor: grabbing; }
+
+    .radar-legend {
+      width: 100%;
+      background: rgba(15, 23, 42, 0.88);
+      border-top: 1px solid #1e293b;
+      padding: 6px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 0.75rem;
+      color: #cbd5e1;
+      justify-content: center;
+    }
+    .radar-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .dot-robot { background: #3b82f6; }
+    .dot-path { background: #10b981; }
+    .dot-traj { background: #f59e0b; }
+    .dot-obs { background: #ef4444; }
+    .dot-target { background: #a855f7; }
+
+    .radar-zoom-controls {
+      position: absolute;
+      right: 12px;
+      bottom: 46px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      z-index: 5;
+    }
+    .radar-zoom-controls .btn {
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      background: rgba(30, 41, 59, 0.85);
+      color: white;
+      border: 1px solid #475569;
+    }
+
+    /* Topic filter & chips */
+    .filter-bar {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .filter-chips {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .chip {
+      padding: 5px 12px;
+      border-radius: 16px;
+      font-size: 0.8rem;
+      background: #e2e8f0;
+      color: #334155;
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.15s;
+    }
+    .chip:hover, .chip:active { background: #cbd5e1; }
+    .chip.active { background: var(--primary); color: white; }
+    .chip-diag {
+      background: #2563eb;
+      color: white;
+      font-weight: 700;
+      box-shadow: 0 1px 3px rgba(37,99,235,0.3);
+    }
+    .chip-diag:hover { background: #1d4ed8; }
+
+    /* Topic List */
+    .topic-list-container {
+      max-height: 300px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: white;
+      padding: 4px;
+    }
+    .topic-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-bottom: 1px solid #f1f5f9;
+      cursor: pointer;
+      border-radius: 6px;
+    }
+    .topic-item:last-child { border-bottom: none; }
+    .topic-item:hover { background: #f8fafc; }
+    .topic-item label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      width: 100%;
+      user-select: none;
+    }
+    .topic-name { font-weight: 500; font-size: 0.88rem; color: #1e293b; word-break: break-all; }
+    .topic-type { font-size: 0.75rem; color: var(--text-muted); font-family: monospace; }
+    .topic-cb { width: 18px; height: 18px; cursor: pointer; accent-color: var(--primary); flex-shrink: 0; }
+
+    /* Bag list */
+    .bag-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 8px;
+      background: white;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .bag-info { flex: 1; min-width: 200px; }
+    .bag-name { font-weight: 600; font-size: 0.92rem; color: #1e293b; word-break: break-all; display:flex; align-items:center; gap:6px; }
+    .bag-meta { font-size: 0.78rem; color: var(--text-muted); margin-top: 2px; }
+    .bag-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    /* Modal */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(15, 23, 42, 0.65);
+      z-index: 200;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-box {
+      background: white;
+      border-radius: 12px;
+      max-width: 700px;
+      width: 100%;
+      max-height: 85vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 20px 25px -5px rgba(0,0,0,0.2);
+    }
+    .modal-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .modal-header h3 { font-size: 1.05rem; color: #1e293b; }
+    .modal-body {
+      padding: 16px 18px;
+      overflow-y: auto;
+      font-size: 0.9rem;
+      line-height: 1.6;
+    }
+    .modal-footer {
+      padding: 12px 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    /* Fixed bottom bar on mobile */
+    .bottom-bar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: white;
+      padding: 10px 16px;
+      box-shadow: 0 -2px 10px rgba(0,0,0,0.08);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      z-index: 100;
+    }
+    .bottom-bar-inner {
+      max-width: 920px;
+      width: 100%;
+      margin: 0 auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .btn-large {
+      padding: 12px 24px;
+      font-size: 1.05rem;
+      border-radius: 10px;
+      flex: 1;
+      font-weight: 700;
+    }
+    .storage-text { font-size: 0.8rem; color: var(--text-muted); }
+
+    .tag-diag {
+      font-size: 0.7rem;
+      background: #e0f2fe;
+      color: #0369a1;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-weight: 600;
+    }
+    .tag-pass {
+      font-size: 0.72rem;
+      background: #dcfce7;
+      color: #15803d;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-weight: 700;
+    }
+    .tag-warn {
+      font-size: 0.72rem;
+      background: #fef3c7;
+      color: #b45309;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-weight: 700;
+    }
+    .tag-fail {
+      font-size: 0.72rem;
+      background: #fee2e2;
+      color: #b91c1c;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-weight: 700;
+    }
+    .tag-heavy {
+      font-size: 0.68rem;
+      background: #ffedd5;
+      color: #c2410c;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-weight: 600;
+      margin-left: 6px;
+    }
+    .alert-banner {
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 0.84rem;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      line-height: 1.45;
+    }
+    .alert-danger { background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; }
+    .alert-warn { background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; }
+    .alert-info { background: #eff6ff; border: 1px solid #93c5fd; color: #1e40af; }
+    .alert-success { background: #f0fdf4; border: 1px solid #86efac; color: #166534; }
+    .rec-opts-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 8px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 10px;
+      font-size: 0.82rem;
+    }
+    .rec-opts-bar label { display: block; color: #475569; font-weight: 600; margin-bottom: 3px; font-size: 0.76rem; }
+    .rec-opts-bar select {
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      background: white;
+      font-size: 0.82rem;
+    }
+    .live-rec-strip {
+      display: none;
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 8px;
+      padding: 8px 12px;
+      margin-bottom: 10px;
+      font-size: 0.82rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .quality-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 8px;
+      margin: 10px 0;
+    }
+    .q-metric {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .q-metric-label { font-size: 0.74rem; color: #64748b; }
+    .q-metric-val { font-size: 0.95rem; font-weight: 700; color: #0f172a; font-family: monospace; margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <div class="header">
+      <div class="header-title">
+        <h1>🐕 Unitree B2 录包与导航诊断看板</h1>
+        <div class="header-sub">TeamHD ARM 主控 (10.2.5.154 / 192.168.12.165) | ROS 2 Humble | 实时雷达与调参诊断</div>
+      </div>
+      <div>
+        <span id="status-badge" class="badge badge-online">● 服务在线</span>
+      </div>
+    </div>
+
+
+    <!-- RK3588 Mapping Performance & Summary Monitor Card -->
+    <div class="card" id="mapping-monitor-card" style="border: 1px solid #2d4a6f;">
+      <div class="card-title">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <span>📊 RK3588 建图 / 导航性能总结记录</span>
+          <span id="mon-badge" class="badge badge-warn">未记录</span>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button class="btn btn-primary btn-sm" id="btn-mon-start" onclick="startMappingMonitor()">▶ 开始记录</button>
+          <button class="btn btn-danger btn-sm" id="btn-mon-stop" onclick="stopMappingMonitor()" disabled>⏹ 结束并生成总结</button>
+        </div>
+      </div>
+
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px;">
+        <input type="text" id="mon-map-name" placeholder="可选：指定地图名（留空则停止时自动识别新地图）"
+               style="flex: 1; min-width: 190px; padding: 8px 10px; border-radius: 6px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: 13px;">
+        <select id="mon-map-select" style="padding: 8px 10px; border-radius: 6px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: 13px;">
+          <option value="">-- 选择已有地图 --</option>
+        </select>
+        <button class="btn btn-secondary btn-sm" onclick="analyzeSelectedMap()">📐 仅分析该地图</button>
+      </div>
+
+      <div class="telemetry-bar" style="margin-bottom: 10px;">
+        <div class="telem-item">
+          <span class="telem-label">整机/大核 CPU</span>
+          <span class="telem-val" id="mon-cpu">-- / --</span>
+        </div>
+        <div class="telem-item">
+          <span class="telem-label">内存 / 温度</span>
+          <span class="telem-val" id="mon-mem-temp">-- / --</span>
+        </div>
+        <div class="telem-item">
+          <span class="telem-label">雷达帧率/点数</span>
+          <span class="telem-val" id="mon-lidar">--</span>
+        </div>
+        <div class="telem-item">
+          <span class="telem-label">Point-LIO/定位</span>
+          <span class="telem-val" id="mon-lio">--</span>
+        </div>
+        <div class="telem-item">
+          <span class="telem-label" id="mon-pgo-label">PGO / 规控状态</span>
+          <span class="telem-val" id="mon-pgo">--</span>
+        </div>
+      </div>
+
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+          <span style="font-size: 12px; color: #94a3b8;">历史报告:</span>
+          <select id="mon-report-select" onchange="loadMonitorReport(this.value)"
+                  style="padding: 5px 8px; border-radius: 6px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: 12px;">
+            <option value="">暂无报告</option>
+          </select>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="copyMonitorReport()">📋 一键复制总结</button>
+      </div>
+
+      <pre id="monitor-report-box" style="margin: 0; padding: 10px; border-radius: 8px; background: #0b1220; border: 1px solid #1e293b; color: #cbd5e1; font-size: 12px; line-height: 1.5; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word;">点击“开始记录”后，去正常建图或运行导航；完成后点“结束并生成总结”，即可自动识别模式并输出总结报告。</pre>
+    </div>
+
+    <!-- Real-time Navigation Radar Visualizer Card -->
+    <div class="card" id="radar-card">
+      <div class="card-title">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span>🗺️ 实时导航规划与避障透视雷达</span>
+          <span id="radar-mqtt-badge" class="badge badge-warn">MQTT 连接中...</span>
+        </div>
+        <div style="display: flex; gap: 6px;">
+          <button class="btn btn-secondary btn-sm" id="btn-radar-follow" onclick="toggleRadarFollow()">🐶 跟随狗身: 开</button>
+          <button class="btn btn-secondary btn-sm" onclick="resetRadarView()">🎯 复位视角</button>
+        </div>
+      </div>
+
+      <!-- Telemetry Strip -->
+      <div class="telemetry-bar">
+        <div class="telem-item">
+          <span class="telem-label">导航状态</span>
+          <span class="telem-val" id="telem-state">空闲 / 待命</span>
+        </div>
+        <div class="telem-item">
+          <span class="telem-label">线速度 Vx</span>
+          <span class="telem-val" id="telem-vx">0.00 m/s</span>
+        </div>
+        <div class="telem-item">
+          <span class="telem-label">角速度 ω</span>
+          <span class="telem-val" id="telem-wz">0.00 rad/s</span>
+        </div>
+        <div class="telem-item">
+          <span class="telem-label">位姿 (X, Y, θ)</span>
+          <span class="telem-val" id="telem-pose">0.00, 0.00, 0.0°</span>
+        </div>
+        <div class="telem-item">
+          <span class="telem-label">动态避障雷达</span>
+          <span class="telem-val" id="telem-obs">0 点</span>
+        </div>
+      </div>
+
+      <!-- Canvas Wrap -->
+      <div class="radar-canvas-wrap">
+        <canvas id="nav-radar-canvas" width="860" height="380"></canvas>
+        <div class="radar-legend">
+          <span><span class="dot dot-robot"></span>B2 机身 (1.098×0.45m)</span>
+          <span><span class="dot dot-path"></span>全局参考路径</span>
+          <span><span class="dot dot-traj"></span>局部 DWA 轨迹</span>
+          <span><span class="dot dot-obs"></span>动态避障障碍点</span>
+          <span><span class="dot dot-target"></span>前瞻目标点</span>
+        </div>
+        <div class="radar-zoom-controls">
+          <button class="btn" title="放大" onclick="zoomRadar(1.25)">➕</button>
+          <button class="btn" title="缩小" onclick="zoomRadar(0.8)">➖</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Recording Status & Control Card -->
+    <div class="card">
+      <div class="card-title">
+        <span>录制控制（防丢帧优化版）</span>
+        <span class="storage-text" id="storage-info">检测存储中...</span>
+      </div>
+
+      <!-- Pre-flight Warnings & Stillness Countdown -->
+      <div id="slam-warn-banner" class="alert-banner alert-danger" style="display: none;">
+        <div>
+          <b>⚠️ 检测到实时建图节点正在运行：</b><span id="slam-warn-procs">-</span><br>
+          <span style="font-size: 0.78rem;">一边实时建图一边录大包极易导致 1.5MB/帧的雷达点云排队丢帧！建议先停掉实时建图再录长包。</span>
+        </div>
+      </div>
+
+      <div id="heavy-topic-banner" class="alert-banner alert-warn" style="display: none;">
+        <div>
+          <b>⚠️ 已选高带宽派生/视频话题：</b><span id="heavy-topic-names">-</span><br>
+          <span style="font-size: 0.78rem;">录长包时顺带录这些重话题易造成写盘积压丢帧，离线建图只需原始雷达/IMU/里程计/RTK。</span>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="removeHeavyTopics()">🧹 一键剔除重话题</button>
+      </div>
+
+      <div id="stillness-banner" class="alert-banner alert-info" style="display: none;">
+        <div id="stillness-banner-text" style="font-weight: 700;">⏳ 请保持机器狗水平静止站稳...</div>
+      </div>
+
+      <div id="rec-status-box" class="rec-status-box">
+        <div>
+          <div style="font-size: 0.85rem; color: var(--text-muted);">状态</div>
+          <div style="font-size: 1.05rem; font-weight: 600;" id="rec-state-text">就绪 (未录制)</div>
+          <div style="font-size: 0.8rem; color: var(--text-muted);" id="rec-bag-name">-</div>
+        </div>
+        <div style="text-align: right;">
+          <div style="font-size: 0.85rem; color: var(--text-muted);">录制时长</div>
+          <div class="timer-display" id="rec-timer">00:00:00</div>
+          <div style="font-size: 0.8rem; color: var(--text-muted);" id="rec-topics-count">已选 0 个话题</div>
+        </div>
+      </div>
+
+      <!-- Live write throughput strip during recording -->
+      <div id="live-rec-strip" class="live-rec-strip">
+        <span>已写盘: <b id="live-size" style="color:#38bdf8;">0 MB</b></span>
+        <span>实时速率: <b id="live-rate" style="color:#4ade80;">0.0 MB/s</b></span>
+        <span>分片数: <b id="live-splits" style="color:#fbbf24;">0</b></span>
+        <span>存储引擎: <b id="live-engine" style="color:#cbd5e1;">-</b></span>
+      </div>
+
+      <!-- Anti-drop recording options -->
+      <div class="rec-opts-bar">
+        <div>
+          <label for="opt-storage">存储格式</label>
+          <select id="opt-storage">
+            <option value="auto" selected>自动优选 (检测中...)</option>
+            <option value="sqlite3">SQLite3 (高吞吐防卡顿优化)</option>
+          </select>
+        </div>
+        <div>
+          <label for="opt-split-gb">自动分片大小 (防单大文件卡盘)</label>
+          <select id="opt-split-gb">
+            <option value="1">1 GB / 片</option>
+            <option value="2" selected>2 GB / 片 (推荐)</option>
+            <option value="4">4 GB / 片</option>
+            <option value="0">不分片 (长包不推荐)</option>
+          </select>
+        </div>
+        <div>
+          <label for="opt-cache-mb">写盘双缓冲 (平滑 I/O 尖峰)</label>
+          <select id="opt-cache-mb">
+            <option value="128">128 MB</option>
+            <option value="256" selected>256 MB (推荐)</option>
+            <option value="512">512 MB (超大缓冲)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="input-group">
+        <label class="input-label" for="bag-name-input">包文件名 (可自定义或留空自动生成)</label>
+        <div style="display: flex; gap: 8px;">
+          <input type="text" id="bag-name-input" class="input-text" placeholder="b2_bag_YYYYMMDD_HHMMSS">
+          <button class="btn btn-secondary btn-sm" onclick="resetBagName()">重置时间</button>
+        </div>
+      </div>
+
+      <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 8px;">
+        <button id="btn-oneclick-rtk" class="btn btn-primary" style="width: 100%; background: linear-gradient(135deg, #16a34a, #0284c7); font-weight: 700; padding: 11px 14px;" onclick="oneClickRecordRawRtk()">
+          🚀 一键安全录制：原始传感器 + RTK 精简包 (10话题 · 2GB分片 · 防丢帧)
+        </button>
+        <div style="font-size: 0.78rem; color: #475569; text-align: center;">
+          💡 <b>防斜漂提示：</b>开录后请让狗在平地<b>静止站稳 5 秒再起步</b>；停录后自动体检雷达丢帧与初始倾角。
+        </div>
+      </div>
+    </div>
+
+    <!-- Real-time Scene Tagging Card -->
+    <div class="card" id="tagging-card">
+      <div class="card-title">
+        <span>🏷️ 现场打标记录 (录制中打点)</span>
+        <span style="font-size: 0.8rem; color: var(--text-muted);">可实时标记当前地形特征与里程</span>
+      </div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <input type="text" id="tag-distance" class="input-text" style="flex: 1; min-width: 90px;" placeholder="距离 (m)">
+        <select id="tag-select" class="input-text" style="flex: 1; min-width: 120px;">
+          <option value="平地">平地正常</option>
+          <option value="楼梯/台阶">楼梯/台阶</option>
+          <option value="斜坡">斜坡上/下</option>
+          <option value="狭窄过道">狭窄过道</option>
+          <option value="动态障碍物">动态人员/障碍</option>
+          <option value="转弯掉头">转弯掉头</option>
+          <option value="草地/坑洼">草地/坑洼</option>
+        </select>
+        <input type="text" id="tag-notes" class="input-text" style="flex: 2; min-width: 130px;" placeholder="备注说明 (如: 避障通过)">
+        <button class="btn btn-primary btn-sm" onclick="submitSceneTag()">📌 打标签</button>
+      </div>
+    </div>
+
+    <!-- Topics Selection Card -->
+    <div class="card">
+      <div class="card-title">
+        <div>
+          <span>选择录制话题</span>
+          <span style="font-size: 0.85rem; font-weight: normal; color: var(--text-muted); margin-left: 8px;" id="selected-summary">已选 0 / 0</span>
+        </div>
+        <div>
+          <button class="btn btn-secondary btn-sm" onclick="fetchTopics(true)">🔄 刷新话题</button>
+        </div>
+      </div>
+
+      <!-- Quick presets -->
+      <div class="filter-chips">
+        <span class="chip chip-diag" onclick="applyPreset('raw_rtk')">🚀 原始传感器+RTK精简包 (防丢帧推荐)</span>
+        <span class="chip" onclick="applyPreset('rtk_offline')">📡 原始+RTK+LIO里程计</span>
+        <span class="chip" onclick="applyPreset('lio')">📍 仅激光+IMU+里程计 (最轻)</span>
+        <span class="chip" onclick="applyPreset('rtk_full')">📦 18话题全量 (含动态点云·长包慎用)</span>
+        <span class="chip" onclick="applyPreset('nav_diag')">🎯 导航调参诊断包</span>
+        <span class="chip" onclick="applyPreset('slam')">🗺️ 建图+PGO</span>
+        <span class="chip" onclick="applyPreset('video_rtk')">🛰️ 视频与RTK (高带宽)</span>
+        <span class="chip" onclick="selectAll(true)">全选</span>
+        <span class="chip" onclick="selectAll(false)">清空</span>
+      </div>
+
+      <!-- Search bar -->
+      <div class="filter-bar">
+        <input type="text" id="topic-search" class="input-text" placeholder="🔍 快速搜索话题 (例如: rslidar, dog_imu, odom, cloud, planner)..." oninput="renderTopics()">
+      </div>
+
+      <!-- Topic List -->
+      <div class="topic-list-container" id="topic-list">
+        <div style="text-align: center; padding: 20px; color: var(--text-muted);">正在加载 ROS 2 话题...</div>
+      </div>
+    </div>
+
+    <!-- Saved Bags Card -->
+    <div class="card">
+      <div class="card-title">
+        <span>已录制包管理 (存储位置: ~/WorkSpace/3D_Navigation/.../recordings 软链接: ~/rosbags)</span>
+        <button class="btn btn-secondary btn-sm" onclick="fetchBags()">🔄 刷新列表</button>
+      </div>
+      <div id="bags-list">
+        <div style="text-align: center; padding: 15px; color: var(--text-muted);">暂无录制数据</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Diagnostic Modal Dialog -->
+  <div class="modal-backdrop" id="diag-modal">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="diag-modal-title">🔍 录包 AI 调参诊断报告</h3>
+        <button class="btn btn-secondary btn-sm" onclick="closeDiagModal()">✕</button>
+      </div>
+      <div class="modal-body" id="diag-modal-content">
+        <div style="text-align: center; padding: 20px;">分析中...</div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" onclick="closeDiagModal()">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Floating Bottom Action Bar -->
+  <div class="bottom-bar">
+    <div class="bottom-bar-inner">
+      <button id="btn-start" class="btn btn-success btn-large" onclick="startRecord()">
+        ▶ 开始录制
+      </button>
+      <button id="btn-stop" class="btn btn-danger btn-large" onclick="stopRecord()" style="display: none;">
+        ⏹ 停止录制并生成诊断包
+      </button>
+    </div>
+  </div>
+
+  <script>
+    let allTopics = [];
+    let selectedTopics = new Set();
+    let isRecording = false;
+    let activeSlamProcesses = [];
+    let heavyTopicsSet = new Set([
+      '/cloud_dynamic_map',
+      '/Laser_map',
+      '/pgo/combined_cloud',
+      '/cloud_registered',
+      '/cloud_registered_body',
+      '/lio_sam_ros2/mapping/cloud_registered',
+      '/lio_sam_ros2/mapping/map_local',
+      '/front_videohub/videostream',
+      '/back_videohub/videostream',
+      '/panorama_videohub/videostream',
+      '/point_in_map'
+    ]);
+    let storageCapsInitialized = false;
+    let stillnessTimerHandle = null;
+    let stillnessStartLocalMs = 0;
+
+    // Presets for Unitree B2 ROS 2
+    const presets = {
+      raw_rtk: [
+        '/rslidar_points',
+        '/dog_imu_raw',
+        '/dog_odom',
+        '/QXWZ/RTK_INPUT_DATA',
+        '/QXWZ/BESTPOSA',
+        '/QXWZ/HEADING2',
+        '/QXWZ/NAVSATFIX',
+        '/rtk_status',
+        '/tf',
+        '/tf_static'
+      ],
+      rtk_offline: [
+        '/rslidar_points',
+        '/dog_imu_raw',
+        '/dog_odom',
+        '/QXWZ/RTK_INPUT_DATA',
+        '/QXWZ/BESTPOSA',
+        '/QXWZ/HEADING2',
+        '/QXWZ/NAVSATFIX',
+        '/aft_mapped_to_init',
+        '/tf',
+        '/tf_static'
+      ],
+      lio: [
+        '/rslidar_points',
+        '/dog_imu_raw',
+        '/dog_odom',
+        '/tf',
+        '/tf_static'
+      ],
+      rtk_full: [
+        '/rslidar_points',
+        '/dog_imu_raw',
+        '/dog_odom',
+        '/QXWZ/RTK_INPUT_DATA',
+        '/QXWZ/BESTPOSA',
+        '/QXWZ/HEADING2',
+        '/QXWZ/NAVSATFIX',
+        '/rtk_status',
+        '/aft_mapped_to_init',
+        '/tf',
+        '/tf_static',
+        '/pgo/odom',
+        '/cloud_dynamic_map',
+        '/planner/path_markers',
+        '/planner/robot_marker',
+        '/planner/navigation_state',
+        '/path',
+        '/best_trajectory'
+      ],
+      nav_diag: [
+        '/rslidar_points',
+        '/dog_imu_raw',
+        '/dog_odom',
+        '/tf',
+        '/tf_static',
+        '/aft_mapped_to_init',
+        '/cloud_dynamic_map',
+        '/planner/path_markers',
+        '/planner/robot_marker',
+        '/planner/navigation_state',
+        '/path',
+        '/best_trajectory',
+        '/pgo/odom'
+      ],
+      slam: [
+        '/rslidar_points',
+        '/dog_imu_raw',
+        '/dog_odom',
+        '/tf',
+        '/aft_mapped_to_init',
+        '/Laser_map',
+        '/pgo/odom',
+        '/pgo/combined_cloud'
+      ],
+      video_rtk: [
+        '/rslidar_points',
+        '/dog_imu_raw',
+        '/dog_odom',
+        '/front_videohub/videostream',
+        '/back_videohub/videostream',
+        '/QXWZ/RTK_INPUT_DATA',
+        '/QXWZ/BESTPOSA',
+        '/QXWZ/HEADING2',
+        '/QXWZ/NAVSATFIX',
+        '/gps'
+      ]
+    };
+
+    function resetBagName() {
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const ts = `${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      document.getElementById('bag-name-input').value = `b2_bag_${ts}`;
+    }
+
+    function updateHeavyTopicWarning() {
+      const heavySelected = Array.from(selectedTopics).filter(t => heavyTopicsSet.has(t));
+      const banner = document.getElementById('heavy-topic-banner');
+      if (!banner) return;
+      if (heavySelected.length > 0 && !isRecording) {
+        banner.style.display = 'flex';
+        document.getElementById('heavy-topic-names').textContent = heavySelected.join(', ');
+      } else {
+        banner.style.display = 'none';
+      }
+    }
+
+    function removeHeavyTopics() {
+      Array.from(selectedTopics).forEach(t => {
+        if (heavyTopicsSet.has(t)) selectedTopics.delete(t);
+      });
+      renderTopics();
+    }
+
+    function startStillnessCountdown() {
+      const banner = document.getElementById('stillness-banner');
+      const textEl = document.getElementById('stillness-banner-text');
+      if (!banner || !textEl) return;
+      if (stillnessTimerHandle) clearInterval(stillnessTimerHandle);
+      stillnessStartLocalMs = Date.now();
+
+      const updateTick = () => {
+        if (!isRecording) {
+          banner.style.display = 'none';
+          clearInterval(stillnessTimerHandle);
+          stillnessTimerHandle = null;
+          return;
+        }
+        const elapsed = (Date.now() - stillnessStartLocalMs) / 1000;
+        if (elapsed < 5.0) {
+          const remain = Math.ceil(5.0 - elapsed);
+          banner.className = 'alert-banner alert-warn';
+          banner.style.display = 'flex';
+          textEl.textContent = `⏳ 正在采集静止初始化帧：请让机器狗保持水平静止站稳 ${remain} 秒（切勿起步，确保 gravity_align 初始倾角 ≈ 0°）`;
+        } else if (elapsed < 12.0) {
+          banner.className = 'alert-banner alert-success';
+          banner.style.display = 'flex';
+          textEl.textContent = '✅ 5 秒水平静止帧已采集完成！现在可以平稳起步。';
+        } else {
+          banner.style.display = 'none';
+          clearInterval(stillnessTimerHandle);
+          stillnessTimerHandle = null;
+        }
+      };
+      updateTick();
+      stillnessTimerHandle = setInterval(updateTick, 250);
+    }
+
+    async function fetchStatus() {
+      try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+
+        if (Array.isArray(data.heavy_topics_list) && data.heavy_topics_list.length > 0) {
+          heavyTopicsSet = new Set(data.heavy_topics_list);
+        }
+
+        if (data.storage_capabilities && !storageCapsInitialized) {
+          storageCapsInitialized = true;
+          const sel = document.getElementById('opt-storage');
+          if (sel) {
+            const mcapOk = !!data.storage_capabilities.mcap_available;
+            sel.innerHTML = mcapOk
+              ? '<option value="auto" selected>自动优选 (MCAP 顺序写盘 · 最稳)</option><option value="mcap">MCAP</option><option value="sqlite3">SQLite3 (防卡顿分片优化)</option>'
+              : '<option value="auto" selected>SQLite3 (高吞吐分片优化 · 未装MCAP)</option><option value="sqlite3">SQLite3 (防卡顿分片优化)</option>';
+          }
+        }
+
+        if (data.storage) {
+          const minsText = data.storage.est_minutes_at_15mbs !== undefined
+            ? ` · 约可录 ${data.storage.est_minutes_at_15mbs} 分钟`
+            : '';
+          document.getElementById('storage-info').textContent =
+            `剩余: ${data.storage.free_gb} GB / ${data.storage.total_gb} GB (${data.storage.percent_used}% 已用${minsText})`;
+        }
+
+        activeSlamProcesses = Array.isArray(data.active_slam_processes) ? data.active_slam_processes : [];
+        const slamBanner = document.getElementById('slam-warn-banner');
+        if (slamBanner) {
+          if (activeSlamProcesses.length > 0) {
+            slamBanner.style.display = 'flex';
+            document.getElementById('slam-warn-procs').textContent = activeSlamProcesses.join(', ');
+          } else {
+            slamBanner.style.display = 'none';
+          }
+        }
+
+        const stateBox = document.getElementById('rec-status-box');
+        const stateText = document.getElementById('rec-state-text');
+        const bagNameText = document.getElementById('rec-bag-name');
+        const statusBadge = document.getElementById('status-badge');
+        const btnStart = document.getElementById('btn-start');
+        const btnStop = document.getElementById('btn-stop');
+        const liveStrip = document.getElementById('live-rec-strip');
+
+        if (data.is_recording) {
+          isRecording = true;
+          stateBox.classList.add('active');
+          stateText.textContent = '🔴 录制中...';
+          bagNameText.textContent = '当前包: ' + (data.bag_name || 'Unitree B2 录制中');
+          statusBadge.textContent = '● 录制中';
+          statusBadge.className = 'badge badge-recording';
+          btnStart.style.display = 'none';
+          btnStop.style.display = 'inline-flex';
+
+          if (data.elapsed_seconds !== undefined) {
+            updateTimerDisplay(data.elapsed_seconds);
+          }
+          if (data.topics) {
+            document.getElementById('rec-topics-count').textContent = `正在录制 ${data.topics.length} 个话题`;
+          }
+          if (liveStrip && data.recording_stats) {
+            const st = data.recording_stats;
+            liveStrip.style.display = 'flex';
+            document.getElementById('live-size').textContent = st.size_str || '0 MB';
+            document.getElementById('live-rate').textContent = `${(st.write_rate_mb_s || 0).toFixed(1)} MB/s`;
+            document.getElementById('live-splits').textContent = `${st.split_count || 0} 片`;
+            const splitLbl = st.split_size_gb > 0 ? `${st.split_size_gb}GB分片` : '不分片';
+            document.getElementById('live-engine').textContent = `${st.storage || 'sqlite3'} (${splitLbl}/${st.cache_size_mb || 256}MB缓冲)`;
+          }
+        } else {
+          isRecording = false;
+          stateBox.classList.remove('active');
+          stateText.textContent = '就绪 (未录制)';
+          bagNameText.textContent = '准备录制新包';
+          statusBadge.textContent = '● 服务在线';
+          statusBadge.className = 'badge badge-online';
+          btnStart.style.display = 'inline-flex';
+          btnStop.style.display = 'none';
+          if (liveStrip) liveStrip.style.display = 'none';
+          document.getElementById('rec-timer').textContent = '00:00:00';
+          document.getElementById('rec-topics-count').textContent = `已选 ${selectedTopics.size} 个话题`;
+        }
+        updateHeavyTopicWarning();
+      } catch (e) {
+        document.getElementById('status-badge').textContent = '⚠️ 连接断开';
+        document.getElementById('status-badge').className = 'badge';
+      }
+    }
+
+    function updateTimerDisplay(totalSeconds) {
+      const pad = (n) => String(n).padStart(2, '0');
+      const h = Math.floor(totalSeconds / 3600);
+      const m = Math.floor((totalSeconds % 3600) / 60);
+      const s = Math.floor(totalSeconds % 60);
+      document.getElementById('rec-timer').textContent = `${pad(h)}:${pad(m)}:${pad(s)}`;
+    }
+
+    async function fetchTopics(forceRefresh = false) {
+      const listEl = document.getElementById('topic-list');
+      listEl.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--text-muted);">正在扫描 ROS 2 话题 (带 FastDDS 支持)...</div>';
+      try {
+        const res = await fetch('/api/topics' + (forceRefresh ? '?refresh=1' : ''));
+        const data = await res.json();
+        allTopics = data.topics || [];
+
+        if (selectedTopics.size === 0) {
+          applyPreset('raw_rtk', false);
+        }
+        renderTopics();
+      } catch (e) {
+        listEl.innerHTML = `<div style="text-align: center; padding: 20px; color: var(--danger);">加载话题失败: ${e.message}</div>`;
+      }
+    }
+
+    function renderTopics() {
+      const search = document.getElementById('topic-search').value.toLowerCase().trim();
+      const listEl = document.getElementById('topic-list');
+
+      const filtered = allTopics.filter(t => t.name.toLowerCase().includes(search) || t.type.toLowerCase().includes(search));
+
+      document.getElementById('selected-summary').textContent = `已选 ${selectedTopics.size} / ${allTopics.length}`;
+      if (!isRecording) {
+        document.getElementById('rec-topics-count').textContent = `已选 ${selectedTopics.size} 个话题`;
+      }
+      updateHeavyTopicWarning();
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--text-muted);">未找到匹配的话题</div>';
+        return;
+      }
+
+      let html = '';
+      filtered.forEach(t => {
+        const checked = selectedTopics.has(t.name) ? 'checked' : '';
+        const heavyBadge = heavyTopicsSet.has(t.name) ? '<span class="tag-heavy">高带宽/派生</span>' : '';
+        html += `
+          <div class="topic-item" onclick="toggleTopic('${t.name}', event)">
+            <label>
+              <input type="checkbox" class="topic-cb" data-topic="${t.name}" ${checked} onclick="event.stopPropagation(); toggleTopic('${t.name}')">
+              <div>
+                <div class="topic-name">${t.name}${heavyBadge}</div>
+                <div class="topic-type">${t.type}</div>
+              </div>
+            </label>
+          </div>
+        `;
+      });
+      listEl.innerHTML = html;
+    }
+
+    function toggleTopic(name, event) {
+      if (event && event.target && event.target.tagName === 'INPUT') return;
+      if (selectedTopics.has(name)) {
+        selectedTopics.delete(name);
+      } else {
+        selectedTopics.add(name);
+      }
+      renderTopics();
+    }
+
+    function selectAll(select) {
+      if (select) {
+        allTopics.forEach(t => selectedTopics.add(t.name));
+      } else {
+        selectedTopics.clear();
+      }
+      renderTopics();
+    }
+
+    function applyPreset(presetKey, shouldRender = true) {
+      const targetList = presets[presetKey] || [];
+      selectedTopics.clear();
+      if (presetKey === 'raw_rtk' || presetKey === 'rtk_full' || presetKey === 'rtk_offline' || presetKey === 'lio') {
+        // 即使部分节点尚未启动，也预先把核心话题加入录制清单，ros2 bag record 会自动等待并订阅
+        targetList.forEach(name => selectedTopics.add(name));
+      } else {
+        allTopics.forEach(t => {
+          if (targetList.includes(t.name)) {
+            selectedTopics.add(t.name);
+          }
+        });
+      }
+      if (shouldRender) renderTopics();
+    }
+
+    async function oneClickRecordRawRtk() {
+      if (isRecording) {
+        alert('当前已在录制中！');
+        return;
+      }
+      applyPreset('raw_rtk', true);
+      const input = document.getElementById('bag-name-input');
+      if (!input.value.trim()) {
+        resetBagName();
+      }
+      await startRecord();
+    }
+
+    async function startRecord() {
+      if (selectedTopics.size === 0) {
+        alert('请至少勾选一个话题！');
+        return;
+      }
+      // Pre-flight guard: warn if live SLAM is running or heavy derived topics are checked
+      const heavySelected = Array.from(selectedTopics).filter(t => heavyTopicsSet.has(t));
+      const warns = [];
+      if (activeSlamProcesses.length > 0) {
+        warns.push(`• 检测到实时建图进程正在运行 (${activeSlamProcesses.join(', ')})，边建图边录大包易引发雷达丢帧。`);
+      }
+      if (heavySelected.length > 0) {
+        warns.push(`• 已勾选高带宽派生/视频话题 (${heavySelected.join(', ')})，长包易造成写盘积压。`);
+      }
+      if (warns.length > 0) {
+        const go = confirm(`⚠️ 录包防丢帧提醒：\n${warns.join('\n')}\n\n确认仍要继续开始录制吗？`);
+        if (!go) return;
+      }
+
+      const bagName = document.getElementById('bag-name-input').value.trim();
+      const storage = document.getElementById('opt-storage')?.value || 'auto';
+      const splitSizeGb = parseFloat(document.getElementById('opt-split-gb')?.value ?? '2');
+      const cacheSizeMb = parseInt(document.getElementById('opt-cache-mb')?.value ?? '256', 10);
+
+      const btnStart = document.getElementById('btn-start');
+      btnStart.disabled = true;
+      btnStart.textContent = '⏳ 启动中...';
+
+      try {
+        const res = await fetch('/api/start', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            bag_name: bagName,
+            topics: Array.from(selectedTopics),
+            storage,
+            split_size_gb: splitSizeGb,
+            cache_size_mb: cacheSizeMb
+          })
+        });
+        const data = await res.json();
+        if (data.success) {
+          isRecording = true;
+          startStillnessCountdown();
+          await fetchStatus();
+          fetchBags();
+        } else {
+          alert('启动录包失败: ' + (data.message || '未知错误'));
+        }
+      } catch (e) {
+        alert('请求失败: ' + e.message);
+      } finally {
+        btnStart.disabled = false;
+        btnStart.textContent = '▶ 开始录制';
+      }
+    }
+
+    async function submitSceneTag() {
+      const dist = document.getElementById('tag-distance').value.trim();
+      const tag = document.getElementById('tag-select').value;
+      const notes = document.getElementById('tag-notes').value.trim();
+
+      try {
+        const res = await fetch('/api/tag', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ distance_m: dist, tag, notes })
+        });
+        const data = await res.json();
+        if (data.success) {
+          alert(`✅ 场景打标成功: [${tag}] 距离: ${dist || '未指定'}m`);
+          document.getElementById('tag-notes').value = '';
+        } else {
+          alert('打标失败: ' + (data.message || '未处于录制中'));
+        }
+      } catch (e) {
+        alert('打标请求出错: ' + e.message);
+      }
+    }
+
+    function renderQualityCardHtml(q) {
+      if (!q) return '';
+      const ql = q.lidar || {};
+      const qi = q.imu || {};
+      const st = q.status || 'WARN';
+      const bannerCls = st === 'PASS' ? 'alert-success' : (st === 'FAIL' ? 'alert-danger' : 'alert-warn');
+      const icon = st === 'PASS' ? '🟢' : (st === 'FAIL' ? '🔴' : '🟡');
+      const verdictText = st === 'PASS' ? '录包合格 · 雷达零断档' : (st === 'FAIL' ? '录包不合格 · 发生严重丢帧' : '录包需注意 · 存在轻微异常');
+
+      const maxDtStr = ql.max_dt_s !== null && ql.max_dt_s !== undefined ? `${ql.max_dt_s}s` : '未扫描';
+      const tiltStr = qi.init_tilt_deg !== null && qi.init_tilt_deg !== undefined
+        ? `${qi.init_tilt_deg}° (R:${qi.init_roll_deg}° P:${qi.init_pitch_deg}°)`
+        : '无 IMU 数据';
+      const rtkCount = Object.values(q.rtk_topics || {}).reduce((a, b) => a + b, 0);
+
+      let gapsHtml = '';
+      if (Array.isArray(ql.top_gaps) && ql.top_gaps.length > 0) {
+        const gapStr = ql.top_gaps.map(g => `@${g.at_s}s 断档 ${g.dt_s}s`).join(' | ');
+        gapsHtml = `<div style="margin-top:6px; font-size:0.78rem; color:#b91c1c;"><b>最大断档时刻：</b>${gapStr}</div>`;
+      }
+
+      let issuesHtml = '';
+      if (Array.isArray(q.issues) && q.issues.length > 0) {
+        issuesHtml = `<ul style="margin-top:6px; padding-left:18px; font-size:0.82rem;">${q.issues.map(i => `<li>${i}</li>`).join('')}</ul>`;
+      }
+
+      return `
+        <div class="alert-banner ${bannerCls}" style="flex-direction:column; align-items:flex-start;">
+          <div style="font-weight:700; font-size:0.95rem;">${icon} ${verdictText} <span style="font-weight:400; font-size:0.8rem;">(体检耗时 ${q.scan_time_s || 0}s · ${q.storage_id || 'sqlite3'} · ${q.split_count || 1}分片)</span></div>
+          ${issuesHtml}
+          ${gapsHtml}
+        </div>
+        <div class="quality-grid">
+          <div class="q-metric">
+            <div class="q-metric-label">雷达帧数 / 频率</div>
+            <div class="q-metric-val">${ql.frames || 0} 帧 (${ql.avg_hz || 0}Hz)</div>
+          </div>
+          <div class="q-metric">
+            <div class="q-metric-label">雷达最大帧间隔 max_dt</div>
+            <div class="q-metric-val" style="color:${(ql.max_dt_s || 0) > 0.25 ? '#dc2626' : '#16a34a'}">${maxDtStr}</div>
+          </div>
+          <div class="q-metric">
+            <div class="q-metric-label">&gt;0.25s / &gt;1.0s 断档</div>
+            <div class="q-metric-val" style="color:${(ql.gt_025s || 0) > 0 ? '#dc2626' : '#16a34a'}">${ql.gt_025s || 0} / ${ql.gt_100s || 0} 次</div>
+          </div>
+          <div class="q-metric">
+            <div class="q-metric-label">开录初始倾角 (gravity_align)</div>
+            <div class="q-metric-val" style="color:${(qi.init_tilt_deg || 0) > 3.5 ? '#d97706' : '#16a34a'}; font-size:0.82rem;">${tiltStr}</div>
+          </div>
+          <div class="q-metric">
+            <div class="q-metric-label">时长 / 估算丢帧</div>
+            <div class="q-metric-val">${ql.duration_s || 0}s / 丢 ${ql.est_dropped || 0} 帧</div>
+          </div>
+          <div class="q-metric">
+            <div class="q-metric-label">RTK / Odom 帧数</div>
+            <div class="q-metric-val" style="font-size:0.82rem;">RTK:${rtkCount} / Odom:${q.odom_frames || 0}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function stopRecord() {
+      if (!confirm('确定要停止当前录制吗？\n停止后将安全刷盘（最多等待30秒）并自动执行雷达丢帧与初始倾角体检！')) return;
+      const btnStop = document.getElementById('btn-stop');
+      btnStop.disabled = true;
+      btnStop.textContent = '⏳ 正在安全刷盘并体检雷达帧率...';
+
+      try {
+        const res = await fetch('/api/stop', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+          resetBagName();
+          await fetchStatus();
+          fetchBags();
+          const savedName = data.data?.saved_name || 'rosbag';
+          const quality = data.data?.quality;
+          if (quality) {
+            const modal = document.getElementById('diag-modal');
+            document.getElementById('diag-modal-title').textContent = `🩺 录包完成 · 自动质量体检: ${savedName}`;
+            document.getElementById('diag-modal-content').innerHTML = `
+              <div style="margin-bottom:8px; font-size:0.84rem; color:#475569;">保存路径: <code>${data.data.saved_path}</code></div>
+              ${renderQualityCardHtml(quality)}
+            `;
+            modal.style.display = 'flex';
+          } else {
+            alert('录包已成功保存！\n保存路径: ' + data.data.saved_path);
+          }
+        } else {
+          alert('停止录包出现问题: ' + (data.message || '未知错误'));
+        }
+      } catch (e) {
+        alert('停止失败: ' + e.message);
+      } finally {
+        btnStop.disabled = false;
+        btnStop.textContent = '⏹ 停止录制并生成诊断包';
+      }
+    }
+
+    async function checkBagQuality(name, force = true) {
+      const modal = document.getElementById('diag-modal');
+      const title = document.getElementById('diag-modal-title');
+      const content = document.getElementById('diag-modal-content');
+      title.textContent = `🩺 录包质量体检: ${name}`;
+      content.innerHTML = '<div style="text-align: center; padding: 30px;"><div style="font-size:1.1rem;">⏳ 正在极速扫描 /rslidar_points 帧间隔与开录初始倾角...</div></div>';
+      modal.style.display = 'flex';
+
+      try {
+        const res = await fetch(`/api/bags/check?name=${encodeURIComponent(name)}&force=${force ? '1' : '0'}`);
+        const json = await res.json();
+        if (!json.success) {
+          content.innerHTML = `<div style="color:var(--danger); padding:20px;">体检失败: ${json.message}</div>`;
+          return;
+        }
+        content.innerHTML = renderQualityCardHtml(json.data);
+        fetchBags();
+      } catch (e) {
+        content.innerHTML = `<div style="color:var(--danger); padding:20px;">体检请求失败: ${e.message}</div>`;
+      }
+    }
+
+    async function fetchBags() {
+      const container = document.getElementById('bags-list');
+      try {
+        const res = await fetch('/api/bags');
+        const data = await res.json();
+        const bags = data.bags || [];
+
+        if (bags.length === 0) {
+          container.innerHTML = '<div style="text-align: center; padding: 15px; color: var(--text-muted);">暂无已保存的录包</div>';
+          return;
+        }
+
+        let html = '';
+        bags.forEach(b => {
+          const diagTag = b.has_diag ? '<span class="tag-diag">含日志</span>' : '';
+          const splitInfo = b.split_count > 1 ? ` · ${b.split_count}分片` : '';
+          let qTag = '';
+          if (b.quality && b.quality.status) {
+            const cls = b.quality.status === 'PASS' ? 'tag-pass' : (b.quality.status === 'FAIL' ? 'tag-fail' : 'tag-warn');
+            const ico = b.quality.status === 'PASS' ? '✅' : (b.quality.status === 'FAIL' ? '🔴' : '⚠️');
+            qTag = `<span class="${cls}">${ico} ${b.quality.summary}</span>`;
+          }
+          html += `
+            <div class="bag-item">
+              <div class="bag-info">
+                <div class="bag-name">📁 ${b.name} ${qTag} ${diagTag}</div>
+                <div class="bag-meta">大小: <b>${b.size_str}</b>${splitInfo} | 时间: ${b.mtime_str}</div>
+              </div>
+              <div class="bag-actions">
+                <button class="btn btn-secondary btn-sm" onclick="checkBagQuality('${b.name}', true)">🩺 质量体检</button>
+                <button class="btn btn-secondary btn-sm" onclick="analyzeBag('${b.name}')">🔍 AI 诊断</button>
+                <a href="/api/bags/download?name=${encodeURIComponent(b.name)}" class="btn btn-primary btn-sm" download>⬇️ 下载 ZIP</a>
+                <button class="btn btn-danger btn-sm" onclick="deleteBag('${b.name}')">🗑️ 删除</button>
+              </div>
+            </div>
+          `;
+        });
+        container.innerHTML = html;
+      } catch (e) {
+        container.innerHTML = `<div style="text-align: center; padding: 15px; color: var(--danger);">加载列表失败: ${e.message}</div>`;
+      }
+    }
+
+    async function analyzeBag(name) {
+      const modal = document.getElementById('diag-modal');
+      const title = document.getElementById('diag-modal-title');
+      const content = document.getElementById('diag-modal-content');
+      title.textContent = `🔍 录包质量体检与 AI 诊断: ${name}`;
+      content.innerHTML = '<div style="text-align: center; padding: 30px;"><div style="font-size:1.1rem;">⏳ 正在深入分析雷达帧间隔、初始倾角、规划日志与参数...</div></div>';
+      modal.style.display = 'flex';
+
+      try {
+        const res = await fetch(`/api/bags/analyze?name=${encodeURIComponent(name)}`);
+        const json = await res.json();
+        if (!json.success) {
+          content.innerHTML = `<div style="color:var(--danger); padding:20px;">诊断失败: ${json.message}</div>`;
+          return;
+        }
+        const d = json.data;
+        const qualityHtml = d.quality ? renderQualityCardHtml(d.quality) : '';
+
+        let recHtml = '';
+        (d.recommendations || []).forEach(r => {
+          recHtml += `<li style="margin-bottom:6px;">${r}</li>`;
+        });
+
+        let samplesHtml = '';
+        if (d.dwa_error_samples && d.dwa_error_samples.length > 0) {
+          samplesHtml = `
+            <div style="margin-top:10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:10px;">
+              <div style="font-weight:600; font-size:0.85rem; color:#475569; margin-bottom:4px;">🔍 关键死锁/判碰日志片段:</div>
+              <pre style="font-size:0.78rem; color:#dc2626; overflow-x:auto; margin:0;">${d.dwa_error_samples.join('\n')}</pre>
+            </div>
+          `;
+        }
+
+        let cfgHtml = '';
+        if (d.config_summary && Object.keys(d.config_summary).length > 0) {
+          cfgHtml = `
+            <div style="margin-top:10px; background:#f1f5f9; border-radius:6px; padding:10px; font-size:0.82rem;">
+              <div style="font-weight:600; color:#334155; margin-bottom:4px;">⚙️ 录制时生效的 Unitree B2 关键几何与规划参数:</div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px; font-family:monospace;">
+                <div>robot_size: <b>${d.config_summary.robot_size || '[1.098, 0.45, 0.645]'}</b></div>
+                <div>predict_time: <b>${d.config_summary.predict_time || '3.0'}</b></div>
+                <div>det_omega: <b>${d.config_summary.det_omega || '0.2'}</b></div>
+                <div>ground_thresh: <b>${d.config_summary.ground_points_threshold || '2'}</b></div>
+              </div>
+            </div>
+          `;
+        }
+
+        content.innerHTML = `
+          <div style="margin-bottom: 12px;">
+            ${qualityHtml}
+            <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin:10px 0 8px 0; font-size:0.85rem;">
+              <div>录包大小: <b>${d.bag_size_str}</b></div>
+              <div>包含规划器日志: <b>${d.has_planner_log ? '✅ 是' : '❌ 否'}</b></div>
+              <div>局部规划判碰清空: <b style="color:${d.dwa_empty_count > 0 ? '#dc2626' : '#16a34a'}">${d.dwa_empty_count} 次</b></div>
+            </div>
+            ${cfgHtml}
+            ${samplesHtml}
+            <div style="margin-top:14px;">
+              <div style="font-weight:700; font-size:0.95rem; color:#1e293b; margin-bottom:8px;">💡 体检与调参建议 (Unitree B2):</div>
+              <ul style="padding-left:20px; line-height:1.6; color:#1e293b;">
+                ${recHtml}
+              </ul>
+            </div>
+          </div>
+        `;
+        fetchBags();
+      } catch (e) {
+        content.innerHTML = `<div style="color:var(--danger); padding:20px;">诊断请求失败: ${e.message}</div>`;
+      }
+    }
+
+    function closeDiagModal() {
+      document.getElementById('diag-modal').style.display = 'none';
+    }
+
+    async function deleteBag(name) {
+      if (!confirm(`确定要彻底删除录包 [${name}] 吗？`)) return;
+      try {
+        const res = await fetch('/api/bags/delete', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ name })
+        });
+        const data = await res.json();
+        if (data.success) {
+          fetchBags();
+          fetchStatus();
+        } else {
+          alert('删除失败: ' + data.message);
+        }
+      } catch (e) {
+        alert('删除请求失败: ' + e.message);
+      }
+    }
+
+    // ==========================================
+    // Real-time Navigation Radar Visualizer
+    // ==========================================
+    const radar = {
+      canvas: null,
+      ctx: null,
+      scale: 30, // pixels per meter
+      offsetX: 0,
+      offsetY: 0,
+      followRobot: true,
+      isDragging: false,
+      lastMouseX: 0,
+      lastMouseY: 0,
+      robotPose: { x: 0, y: 0, yaw: 0, vx: 0, vy: 0, wz: 0 },
+      robotBox: { length: 1.098, width: 0.45 },
+      globalPath: [],
+      localTrajectory: [],
+      dynamicObstacles: [],
+      targetPoint: null,
+      navState: 'runtime_ready'
+    };
+
+    function initRadar() {
+      radar.canvas = document.getElementById('nav-radar-canvas');
+      radar.ctx = radar.canvas.getContext('2d');
+      radar.offsetX = radar.canvas.width / 2;
+      radar.offsetY = radar.canvas.height / 2;
+
+      // Mouse drag handlers
+      radar.canvas.addEventListener('mousedown', (e) => {
+        radar.isDragging = true;
+        radar.lastMouseX = e.clientX;
+        radar.lastMouseY = e.clientY;
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!radar.isDragging) return;
+        radar.followRobot = false;
+        updateFollowBtn();
+        const dx = e.clientX - radar.lastMouseX;
+        const dy = e.clientY - radar.lastMouseY;
+        radar.offsetX += dx;
+        radar.offsetY += dy;
+        radar.lastMouseX = e.clientX;
+        radar.lastMouseY = e.clientY;
+        drawRadar();
+      });
+      window.addEventListener('mouseup', () => { radar.isDragging = false; });
+
+      // Wheel zoom
+      radar.canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.15 : 0.85;
+        zoomRadar(factor);
+      }, { passive: false });
+
+      // Touch handlers for mobile
+      let touchStartX = 0, touchStartY = 0;
+      radar.canvas.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 1) {
+          radar.isDragging = true;
+          touchStartX = e.touches[0].clientX;
+          touchStartY = e.touches[0].clientY;
+        }
+      });
+      radar.canvas.addEventListener('touchmove', (e) => {
+        if (radar.isDragging && e.touches.length === 1) {
+          radar.followRobot = false;
+          updateFollowBtn();
+          const dx = e.touches[0].clientX - touchStartX;
+          const dy = e.touches[0].clientY - touchStartY;
+          radar.offsetX += dx;
+          radar.offsetY += dy;
+          touchStartX = e.touches[0].clientX;
+          touchStartY = e.touches[0].clientY;
+          drawRadar();
+        }
+      });
+      radar.canvas.addEventListener('touchend', () => { radar.isDragging = false; });
+
+      requestAnimationFrame(radarAnimationLoop);
+    }
+
+    function toggleRadarFollow() {
+      radar.followRobot = !radar.followRobot;
+      updateFollowBtn();
+      if (radar.followRobot) resetRadarView();
+    }
+
+    function updateFollowBtn() {
+      const btn = document.getElementById('btn-radar-follow');
+      if (btn) {
+        btn.textContent = radar.followRobot ? '🐶 跟随狗身: 开' : '🗺️ 自由视角: 关';
+        btn.className = radar.followRobot ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+      }
+    }
+
+    function resetRadarView() {
+      radar.scale = 30;
+      radar.offsetX = radar.canvas.width / 2;
+      radar.offsetY = radar.canvas.height / 2;
+      radar.followRobot = true;
+      updateFollowBtn();
+      drawRadar();
+    }
+
+    function zoomRadar(factor) {
+      radar.scale = Math.max(8, Math.min(120, radar.scale * factor));
+      drawRadar();
+    }
+
+    function worldToScreen(wx, wy) {
+      if (radar.followRobot) {
+        const dx = wx - radar.robotPose.x;
+        const dy = wy - radar.robotPose.y;
+        return {
+          x: radar.offsetX + dx * radar.scale,
+          y: radar.offsetY - dy * radar.scale
+        };
+      } else {
+        return {
+          x: radar.offsetX + wx * radar.scale,
+          y: radar.offsetY - wy * radar.scale
+        };
+      }
+    }
+
+    function drawRadar() {
+      const ctx = radar.ctx;
+      if (!ctx) return;
+      const w = radar.canvas.width;
+      const h = radar.canvas.height;
+
+      // 1. Clear background
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(0, 0, w, h);
+
+      // Center point (robot or origin)
+      const center = worldToScreen(radar.followRobot ? radar.robotPose.x : 0, radar.followRobot ? radar.robotPose.y : 0);
+
+      // 2. Draw Distance Concentric Rings & Grid
+      ctx.lineWidth = 1;
+      for (let r = 1; r <= 8; r++) {
+        const radPix = r * radar.scale;
+        ctx.strokeStyle = r % 2 === 0 ? 'rgba(71, 85, 105, 0.4)' : 'rgba(51, 65, 85, 0.2)';
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, radPix, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Meter labels
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+        ctx.font = '10px monospace';
+        ctx.fillText(`${r}m`, center.x + radPix + 2, center.y - 2);
+      }
+
+      // Crosshair axes
+      ctx.strokeStyle = 'rgba(71, 85, 105, 0.45)';
+      ctx.beginPath();
+      ctx.moveTo(0, center.y); ctx.lineTo(w, center.y);
+      ctx.moveTo(center.x, 0); ctx.lineTo(center.x, h);
+      ctx.stroke();
+
+      // 3. Draw Global Planned Path (Cyan/Green polyline)
+      if (radar.globalPath.length > 1) {
+        ctx.strokeStyle = '#10b981';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        for (let i = 0; i < radar.globalPath.length; i++) {
+          const pt = worldToScreen(radar.globalPath[i].x, radar.globalPath[i].y);
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+
+        // Waypoints dots
+        ctx.fillStyle = '#34d399';
+        for (let i = 0; i < radar.globalPath.length; i += 3) {
+          const pt = worldToScreen(radar.globalPath[i].x, radar.globalPath[i].y);
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 4. Draw Local DWA Trajectory (Amber yellow curve)
+      if (radar.localTrajectory.length > 1) {
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        for (let i = 0; i < radar.localTrajectory.length; i++) {
+          const pt = worldToScreen(radar.localTrajectory[i].x, radar.localTrajectory[i].y);
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+      }
+
+      // 5. Draw Dynamic Obstacles (Red dots)
+      if (radar.dynamicObstacles.length > 0) {
+        ctx.fillStyle = '#ef4444';
+        for (let i = 0; i < radar.dynamicObstacles.length; i++) {
+          const obs = radar.dynamicObstacles[i];
+          const pt = worldToScreen(obs[0], obs[1]);
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 6. Draw Lookahead Target Point (Purple ring)
+      if (radar.targetPoint) {
+        const tp = worldToScreen(radar.targetPoint.x, radar.targetPoint.y);
+        ctx.strokeStyle = '#a855f7';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(tp.x, tp.y, 6, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 7. Draw Robot Footprint & Heading (Blue/White box)
+      const rScreen = worldToScreen(radar.robotPose.x, radar.robotPose.y);
+      ctx.save();
+      ctx.translate(rScreen.x, rScreen.y);
+      ctx.rotate(-radar.robotPose.yaw);
+
+      const halfL = (radar.robotBox.length / 2) * radar.scale;
+      const halfW = (radar.robotBox.width / 2) * radar.scale;
+
+      // Robot collision bounding box
+      ctx.fillStyle = 'rgba(37, 99, 235, 0.45)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.fillRect(-halfL, -halfW, halfL * 2, halfW * 2);
+      ctx.strokeRect(-halfL, -halfW, halfL * 2, halfW * 2);
+
+      // Heading arrow pointing forward (along +X)
+      ctx.strokeStyle = '#ffffff';
+      ctx.fillStyle = '#ffffff';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-halfL * 0.4, 0);
+      ctx.lineTo(halfL * 1.3, 0);
+      ctx.lineTo(halfL * 0.9, -halfW * 0.5);
+      ctx.moveTo(halfL * 1.3, 0);
+      ctx.lineTo(halfL * 0.9, halfW * 0.5);
+      ctx.stroke();
+
+      // Robot center dot
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function radarAnimationLoop() {
+      drawRadar();
+      requestAnimationFrame(radarAnimationLoop);
+    }
+
+    // ==========================================
+    // MQTT WebSocket Live Stream
+    // ==========================================
+    function initMQTT() {
+      if (typeof mqtt === 'undefined') {
+        console.warn('MQTT client library not ready yet.');
+        return;
+      }
+      const host = window.location.hostname || '10.2.5.154';
+      const mqttUrl = `ws://${host}:9001`;
+      const badge = document.getElementById('radar-mqtt-badge');
+
+      console.log('[MQTT] Connecting to', mqttUrl);
+      const client = mqtt.connect(mqttUrl, {
+        clientId: 'b2_radar_' + Math.random().toString(16).substr(2, 8),
+        keepalive: 10,
+        reconnectPeriod: 2000
+      });
+
+      client.on('connect', () => {
+        badge.textContent = '● MQTT 实时同步在线';
+        badge.className = 'badge badge-online';
+        client.subscribe('lio/odom');
+        client.subscribe('planner/path_markers');
+        client.subscribe('planner/robot_marker');
+        client.subscribe('planner/navigation_state');
+        client.subscribe('planner/dynamic_obstacles');
+        client.subscribe('planner/goal');
+      });
+
+      client.on('error', (err) => {
+        console.error('[MQTT] Error:', err);
+        badge.textContent = '⚠️ MQTT 连接失败';
+        badge.className = 'badge';
+      });
+
+      client.on('close', () => {
+        badge.textContent = '○ MQTT 已断开';
+        badge.className = 'badge badge-warn';
+      });
+
+      client.on('message', (topic, payload) => {
+        try {
+          const str = new TextDecoder('utf-8').decode(payload);
+          const data = JSON.parse(str);
+
+          if (topic === 'lio/odom') {
+            const p = data.pose?.position;
+            const q = data.pose?.orientation;
+            const tw = data.twist?.linear;
+            const ang = data.twist?.angular;
+            if (p) {
+              radar.robotPose.x = p.x;
+              radar.robotPose.y = p.y;
+            }
+            if (q) {
+              const siny_cosp = 2 * (q.w * q.z + q.x * q.y);
+              const cosy_cosp = 1 - 2 * (q.y * q.y + q.z * q.z);
+              radar.robotPose.yaw = Math.atan2(siny_cosp, cosy_cosp);
+            }
+            if (tw) {
+              radar.robotPose.vx = tw.x || 0;
+              radar.robotPose.vy = tw.y || 0;
+            }
+            if (ang) {
+              radar.robotPose.wz = ang.z || 0;
+            }
+            updateTelemetryDisplay();
+          } else if (topic === 'planner/path_markers') {
+            const markers = Array.isArray(data.markers) ? data.markers : [];
+            const refMarker = markers.find(m => m && (m.ns === 'ref_foot_print_poses' || m.ns === 'planned_path'));
+            if (refMarker && Array.isArray(refMarker.points)) {
+              radar.globalPath = refMarker.points.map(pt => ({ x: pt.x, y: pt.y }));
+            }
+            const localMarker = markers.find(m => m && m.ns === 'best_trajectory');
+            if (localMarker && Array.isArray(localMarker.points)) {
+              radar.localTrajectory = localMarker.points.map(pt => ({ x: pt.x, y: pt.y }));
+            }
+            const targetMarker = markers.find(m => m && m.ns === 'target_point');
+            if (targetMarker && targetMarker.pose?.position) {
+              radar.targetPoint = { x: targetMarker.pose.position.x, y: targetMarker.pose.position.y };
+            }
+          } else if (topic === 'planner/robot_marker') {
+            const markers = Array.isArray(data.markers) ? data.markers : [];
+            const boxMarker = markers.find(m => m && m.ns === 'robot_box');
+            if (boxMarker && boxMarker.scale) {
+              radar.robotBox.length = boxMarker.scale.x || 1.098;
+              radar.robotBox.width = boxMarker.scale.y || 0.45;
+            }
+          } else if (topic === 'planner/navigation_state') {
+            radar.navState = data.state || '空闲';
+            document.getElementById('telem-state').textContent = translateNavState(radar.navState);
+          } else if (topic === 'planner/dynamic_obstacles') {
+            if (Array.isArray(data.points)) {
+              radar.dynamicObstacles = data.points;
+              document.getElementById('telem-obs').textContent = `${data.points.length} 点`;
+            }
+          }
+        } catch (e) {
+          // ignore parsing error
+        }
+      });
+    }
+
+    function translateNavState(st) {
+      const map = {
+        'location_ready:idle': '定位就绪: 空闲',
+        'location_ready:navigating_running': '🚀 导航运行中',
+        'location_ready:navigating_pause': '⏸ 导航已暂停',
+        'location_ready:navigating_error_stop': '⚠️ 故障停机/避障受阻',
+        'runtime_ready': '等待定位',
+        'runtime_unready': '运行时未就绪'
+      };
+      return map[st] || st;
+    }
+
+    function updateTelemetryDisplay() {
+      const p = radar.robotPose;
+      const deg = (p.yaw * 180 / Math.PI).toFixed(1);
+      document.getElementById('telem-vx').textContent = `${p.vx.toFixed(2)} m/s`;
+      document.getElementById('telem-wz').textContent = `${p.wz.toFixed(2)} rad/s`;
+      document.getElementById('telem-pose').textContent = `${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${deg}°`;
+    }
+
+
+    let monLastReportList = '';
+    let monLastMapsList = '';
+
+    async function fetchMonitorStatus() {
+      try {
+        const resp = await fetch('/api/monitor/status');
+        const data = await resp.json();
+        const badge = document.getElementById('mon-badge');
+        const btnStart = document.getElementById('btn-mon-start');
+        const btnStop = document.getElementById('btn-mon-stop');
+
+        if (data.running) {
+          const el = data.latest ? `${data.latest.elapsed_s}s` : '启动中';
+          const mLabel = data.latest && data.latest.mode === 'navigation' ? '导航记录中' : (data.latest && data.latest.mode === 'mapping' ? '建图记录中' : '正在记录');
+          badge.className = 'badge badge-online';
+          badge.textContent = `● ${mLabel} (${el})`;
+          btnStart.disabled = true;
+          btnStop.disabled = false;
+        } else {
+          badge.className = 'badge badge-warn';
+          badge.textContent = '未记录';
+          btnStart.disabled = false;
+          btnStop.disabled = true;
+        }
+
+        if (data.latest) {
+          const d = data.latest;
+          document.getElementById('mon-cpu').textContent = `${d.cpu_total_pct}% / 大核 ${d.cpu_big_pct}%`;
+          document.getElementById('mon-mem-temp').textContent = `${d.mem_used_gb}GB / ${d.soc_temp_c}°C`;
+          document.getElementById('mon-lidar').textContent = `${d.lidar_hz}Hz (${Math.round(d.lidar_pts_per_frame)}点)`;
+          document.getElementById('mon-lio').textContent = `${d.pointlio_cpu_pct}% / ${d.lio_hz}Hz`;
+          if (d.mode === 'navigation') {
+            document.getElementById('mon-pgo-label').textContent = '规控 CPU / 速度 / 状态';
+            const stShort = (d.nav_state || 'unknown').replace('location_ready:', '');
+            document.getElementById('mon-pgo').textContent = `${d.planner_cpu_pct || 0}% | ${d.speed_mps || 0}m/s | ${stShort}`;
+          } else {
+            document.getElementById('mon-pgo-label').textContent = 'PGO / 规控状态';
+            document.getElementById('mon-pgo').textContent = `${d.pgo_cpu_pct}% / ${d.pgo_state}`;
+          }
+        }
+
+        const mapsKey = (data.maps || []).join(',');
+        if (mapsKey !== monLastMapsList) {
+          monLastMapsList = mapsKey;
+          const sel = document.getElementById('mon-map-select');
+          const curVal = sel.value;
+          sel.innerHTML = '<option value="">-- 选择已有地图 --</option>';
+          (data.maps || []).forEach(m => {
+            const opt = document.createElement('option');
+            opt.value = m;
+            opt.textContent = m;
+            sel.appendChild(opt);
+          });
+          if (curVal) sel.value = curVal;
+        }
+
+        const repKey = (data.reports || []).join(',');
+        if (repKey !== monLastReportList) {
+          monLastReportList = repKey;
+          const sel = document.getElementById('mon-report-select');
+          const curVal = sel.value;
+          sel.innerHTML = (data.reports && data.reports.length) ? '' : '<option value="">暂无报告</option>';
+          (data.reports || []).forEach(r => {
+            const opt = document.createElement('option');
+            opt.value = r;
+            opt.textContent = r;
+            sel.appendChild(opt);
+          });
+          if (curVal && (data.reports || []).includes(curVal)) {
+            sel.value = curVal;
+          } else if (data.reports && data.reports.length) {
+            loadMonitorReport(data.reports[0]);
+          }
+        }
+      } catch (e) {
+        console.error('fetchMonitorStatus error:', e);
+      }
+    }
+
+    async function loadMonitorReport(sessionName) {
+      if (!sessionName) return;
+      try {
+        const resp = await fetch('/api/monitor/report?session=' + encodeURIComponent(sessionName));
+        const data = await resp.json();
+        if (data.success && data.report) {
+          document.getElementById('monitor-report-box').textContent = data.report;
+        }
+      } catch (e) {
+        console.error('loadMonitorReport error:', e);
+      }
+    }
+
+    async function startMappingMonitor() {
+      const mapName = document.getElementById('mon-map-name').value.trim();
+      const resp = await fetch('/api/monitor/start', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({map_name: mapName})
+      });
+      const data = await resp.json();
+      if (!data.success) {
+        alert('启动记录失败: ' + data.message);
+      }
+      fetchMonitorStatus();
+    }
+
+    async function stopMappingMonitor() {
+      const mapName = document.getElementById('mon-map-name').value.trim();
+      const box = document.getElementById('monitor-report-box');
+      box.textContent = '正在停止记录并解析点云地图，请稍候（大地图约需 2~5 秒）...';
+      const resp = await fetch('/api/monitor/stop', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({map_name: mapName})
+      });
+      const data = await resp.json();
+      if (data.report) {
+        box.textContent = data.report;
+      } else {
+        box.textContent = data.message || '停止完成，但未生成报告。';
+      }
+      monLastReportList = '';
+      fetchMonitorStatus();
+    }
+
+    async function analyzeSelectedMap() {
+      const typed = document.getElementById('mon-map-name').value.trim();
+      const picked = document.getElementById('mon-map-select').value;
+      const mapName = typed || picked;
+      if (!mapName) {
+        alert('请先输入地图名或从下拉框选择一个已有地图');
+        return;
+      }
+      const box = document.getElementById('monitor-report-box');
+      box.textContent = `正在分析地图 ${mapName}，请稍候...`;
+      const resp = await fetch('/api/monitor/analyze', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({map_name: mapName})
+      });
+      const data = await resp.json();
+      box.textContent = data.report || data.message || '分析失败';
+      monLastReportList = '';
+      fetchMonitorStatus();
+    }
+
+    function copyMonitorReport() {
+      const text = document.getElementById('monitor-report-box').textContent;
+      if (!text) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => alert('已复制到剪贴板！')).catch(() => fallbackCopy(text));
+      } else {
+        fallbackCopy(text);
+      }
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        alert('已复制到剪贴板！');
+      } catch (e) {
+        alert('自动复制受限，请长按报告文本框手动全选复制');
+      }
+      document.body.removeChild(ta);
+    }
+
+    // Initialize
+    window.addEventListener('DOMContentLoaded', () => {
+      resetBagName();
+      fetchStatus();
+      fetchTopics();
+      fetchBags();
+      initRadar();
+      initMQTT();
+      setInterval(fetchStatus, 1500);
+      fetchMonitorStatus();
+      setInterval(fetchMonitorStatus, 2000);
+    });
+  </script>
+</body>
+</html>
