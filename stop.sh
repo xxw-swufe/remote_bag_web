@@ -1,15 +1,16 @@
 #!/bin/bash
 # ==========================================================
-# Unitree B2 / TeamHD ARM Bag Recorder - Stop Script
+# Agibot D1 Max / Orin NX Bag Recorder - Stop Script
 # ==========================================================
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PID_FILE="$DIR/server.pid"
+CONTAINER_NAME="${BAG_DOCKER_CONTAINER:-ros2_humble_navigation_release_ws}"
 
 echo "正在停止录包服务..."
 
 # 先通过容器停止正在进行的录包
-docker exec ros2_humble_navigation_release_ws bash -c "pkill -2 -f 'ros2 bag record' || true" 2>/dev/null
+docker exec "$CONTAINER_NAME" bash -c "pkill -2 -f 'ros2 bag record' || true" 2>/dev/null
 
 if [ -f "$PID_FILE" ]; then
     PID=$(cat "$PID_FILE")

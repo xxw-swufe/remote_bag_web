@@ -29,14 +29,17 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 # Configuration
 DEFAULT_PORT = 8080
-DOCKER_CONTAINER = "ros2_humble_navigation_release_ws"
+DOCKER_CONTAINER = os.environ.get("BAG_DOCKER_CONTAINER", "ros2_humble_navigation_release_ws")
 
-HOST_WS = Path("/home/teamhd/WorkSpace/3D_Navigation/jezetek_navigation_release_ws")
+HOST_WS = Path(os.environ.get("BAG_HOST_WS", "/root/WorkSpace/3D_Navigation/jezetek_navigation_release_ws"))
 CONTAINER_WS = Path("/release_workspace/jezetek_navigation_ws")
 
-DEFAULT_BAG_DIR = HOST_WS / "pcds" / "recordings"
+DEFAULT_BAG_DIR = Path(os.environ.get("BAG_RECORDINGS_DIR", str(HOST_WS / "pcds" / "recordings")))
 CONTAINER_BAG_DIR = "/release_workspace/jezetek_navigation_ws/pcds/recordings"
-SYMLINK_ROSBAGS = Path("/home/teamhd/rosbags")
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+SYMLINK_ROSBAGS = Path(BASE_DIR) / "recordings"
 
 # Anti-drop recording defaults
 DEFAULT_SPLIT_SIZE_GB = 2.0        # Split bag every 2 GB to avoid huge single SQLite stalls
@@ -61,8 +64,42 @@ HEAVY_DERIVED_TOPICS = {
     "/front_videohub/videostream",
     "/back_videohub/videostream",
     "/panorama_videohub/videostream",
+    "/front_camera/image",
+    "/rear_camera/image",
+    "/lidar_fused_full",
     "/point_in_map",
 }
+
+LIDAR_TOPIC_CANDIDATES = (
+    "/lidar_transfer",
+    "/front_lidar",
+    "/rear_lidar",
+    "/rslidar_points",
+)
+
+IMU_TOPIC_CANDIDATES = (
+    "/imu_driver/imu_central",
+    "/imu_shm_publisher/imu_central",
+    "/front_lidar/imu",
+    "/rear_lidar/imu",
+    "/dog_imu_raw",
+)
+
+RTK_TOPIC_CANDIDATES = (
+    "/rtk_pvh",
+    "/uni_best_nav",
+    "/uni_heading",
+    "/QXWZ/BESTPOSA",
+    "/QXWZ/NAVSATFIX",
+    "/QXWZ/HEADING2",
+    "/QXWZ/RTK_INPUT_DATA",
+)
+
+ODOM_TOPIC_CANDIDATES = (
+    "/dog_odom",
+    "/odom/current_pose",
+    "/aft_mapped_to_init",
+)
 
 SLAM_PROCESS_KEYWORDS = (
     "pointlio",
@@ -74,15 +111,19 @@ SLAM_PROCESS_KEYWORDS = (
 )
 
 FASTDDS_PROFILE_FILE = "/release_workspace/jezetek_navigation_ws/third-party/should_commit/fastdds_eth0.xml"
-ROS_SETUP_CMD = (
-    f"source /opt/ros/humble/setup.bash && "
-    f"if [ -f {CONTAINER_WS}/install/setup.bash ]; then source {CONTAINER_WS}/install/setup.bash; fi && "
-    f"export RMW_IMPLEMENTATION=rmw_fastrtps_cpp && unset ZENOH_ROUTER_CONFIG_URI && "
-    f"export FASTRTPS_DEFAULT_PROFILES_FILE={FASTDDS_PROFILE_FILE}"
-)
-
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-STATIC_DIR = os.path.join(BASE_DIR, "static")
+# Preserve the container's native RMW (e.g. rmw_zenoh_cpp + ROS_DOMAIN_ID=24) unless FastDDS is explicitly requested.
+if os.environ.get("BAG_FORCE_FASTDDS") == "1":
+    ROS_SETUP_CMD = (
+        f"source /opt/ros/humble/setup.bash && "
+        f"if [ -f {CONTAINER_WS}/install/setup.bash ]; then source {CONTAINER_WS}/install/setup.bash; fi && "
+        f"export RMW_IMPLEMENTATION=rmw_fastrtps_cpp && unset ZENOH_ROUTER_CONFIG_URI && "
+        f"export FASTRTPS_DEFAULT_PROFILES_FILE={FASTDDS_PROFILE_FILE}"
+    )
+else:
+    ROS_SETUP_CMD = (
+        f"source /opt/ros/humble/setup.bash && "
+        f"if [ -f {CONTAINER_WS}/install/setup.bash ]; then source {CONTAINER_WS}/install/setup.bash; fi"
+    )
 
 
 class UnitreeB2BagRecorderManager:
@@ -265,7 +306,7 @@ class UnitreeB2BagRecorderManager:
 
             ts = time.strftime("%Y%m%d_%H%M%S")
             if not bag_name:
-                bag_name = f"b2_bag_{ts}"
+                bag_name = f"agibot_bag_{ts}"
             else:
                 bag_name = "".join(c for c in bag_name if c.isalnum() or c in ("_", "-"))
 
@@ -462,17 +503,19 @@ class UnitreeB2BagRecorderManager:
                                 ["docker", "cp", f"{DOCKER_CONTAINER}:/tmp/unitree_b2_localizer.log", str(target_dir / "unitree_b2_localizer.log")],
                                 timeout=5
                             )
-                        # 3. Copy active Unitree B2 yaml config
-                        c_yaml = "/release_workspace/jezetek_navigation_ws/install/jezetek_plan_and_controller/share/jezetek_plan_and_controller/config/config_unitree_b2.yaml"
-                        y_check = subprocess.run(
-                            ["docker", "exec", DOCKER_CONTAINER, "test", "-f", c_yaml],
-                            timeout=3
-                        )
-                        if y_check.returncode == 0:
-                            subprocess.run(
-                                ["docker", "cp", f"{DOCKER_CONTAINER}:{c_yaml}", str(target_dir / "config_unitree_b2.yaml")],
-                                timeout=5
+                        # 3. Copy active robot navigation yaml config (Agibot D1 Max first, fallback to Unitree B2)
+                        for cfg_name in ("config_agibot_d1_max.yaml", "config_unitree_b2.yaml"):
+                            c_yaml = f"/release_workspace/jezetek_navigation_ws/install/jezetek_plan_and_controller/share/jezetek_plan_and_controller/config/{cfg_name}"
+                            y_check = subprocess.run(
+                                ["docker", "exec", DOCKER_CONTAINER, "test", "-f", c_yaml],
+                                timeout=3
                             )
+                            if y_check.returncode == 0:
+                                subprocess.run(
+                                    ["docker", "cp", f"{DOCKER_CONTAINER}:{c_yaml}", str(target_dir / cfg_name)],
+                                    timeout=5
+                                )
+                                break
                         # 4. Run automatic fast bag quality inspection (lidar drop check + initial IMU tilt)
                         try:
                             quality_report = self.inspect_bag_quality(target_dir, force=True)
@@ -485,7 +528,7 @@ class UnitreeB2BagRecorderManager:
 
                         # 5. Write diagnostic summary metadata
                         diag_meta = {
-                            "robot": "Unitree B2 / TeamHD ARM",
+                            "robot": "Agibot D1 Max / Orin NX",
                             "bag_name": saved_name,
                             "recorded_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                             "duration_seconds": record_duration,
@@ -569,7 +612,8 @@ class UnitreeB2BagRecorderManager:
             active_slam = self.get_active_slam_processes()
 
             return {
-                "robot": "Unitree B2",
+                "robot": "Agibot D1 Max",
+                "bag_dir": str(self.bag_dir),
                 "is_recording": is_rec,
                 "bag_name": self.current_bag_name,
                 "bag_path": self.current_bag_path,
@@ -660,11 +704,22 @@ class UnitreeB2BagRecorderManager:
                 storage_id = "sqlite3"
 
         lidar_ts = []
+        lidar_topic_used = None
         imu_rolls = []
         imu_pitches = []
         imu_acc_norms = []
         imu_sampled = False
+        imu_topic_used = None
         db_topic_names = set(meta_info["topic_counts"].keys())
+
+        for cand in LIDAR_TOPIC_CANDIDATES:
+            if cand in db_topic_names:
+                lidar_topic_used = cand
+                break
+        for cand in IMU_TOPIC_CANDIDATES:
+            if cand in db_topic_names:
+                imu_topic_used = cand
+                break
 
         for db in db3_files:
             try:
@@ -674,15 +729,26 @@ class UnitreeB2BagRecorderManager:
                 tmap = {name: tid for tid, name in cur.fetchall()}
                 db_topic_names.update(tmap.keys())
 
-                # 1. Fast timestamp-only scan for /rslidar_points (uses timestamp index / header only)
-                lidar_tid = tmap.get("/rslidar_points")
+                if lidar_topic_used is None:
+                    for cand in LIDAR_TOPIC_CANDIDATES:
+                        if cand in tmap:
+                            lidar_topic_used = cand
+                            break
+                if imu_topic_used is None:
+                    for cand in IMU_TOPIC_CANDIDATES:
+                        if cand in tmap:
+                            imu_topic_used = cand
+                            break
+
+                # 1. Fast timestamp-only scan for primary lidar topic
+                lidar_tid = tmap.get(lidar_topic_used) if lidar_topic_used else None
                 if lidar_tid is not None:
                     cur.execute("SELECT timestamp FROM messages WHERE topic_id=? ORDER BY timestamp", (lidar_tid,))
                     lidar_ts.extend(r[0] for r in cur.fetchall())
 
-                # 2. Sample first 50 /dog_imu_raw frames to check initial horizontal stillness / tilt
-                if not imu_sampled and "/dog_imu_raw" in tmap:
-                    imu_tid = tmap["/dog_imu_raw"]
+                # 2. Sample first 50 IMU frames to check initial horizontal stillness / tilt
+                if not imu_sampled and imu_topic_used and imu_topic_used in tmap:
+                    imu_tid = tmap[imu_topic_used]
                     cur.execute(
                         "SELECT data FROM messages WHERE topic_id=? ORDER BY timestamp LIMIT 50",
                         (imu_tid,)
@@ -720,8 +786,9 @@ class UnitreeB2BagRecorderManager:
 
         # Compute lidar drop statistics
         lidar_stats = {
-            "present": ("/rslidar_points" in db_topic_names),
-            "frames": len(lidar_ts) if lidar_ts else meta_info["topic_counts"].get("/rslidar_points", 0),
+            "topic": lidar_topic_used,
+            "present": (lidar_topic_used is not None and lidar_topic_used in db_topic_names),
+            "frames": len(lidar_ts) if lidar_ts else (meta_info["topic_counts"].get(lidar_topic_used, 0) if lidar_topic_used else 0),
             "duration_s": meta_info["duration_s"] or 0.0,
             "avg_hz": 0.0,
             "max_dt_s": None,
@@ -768,8 +835,9 @@ class UnitreeB2BagRecorderManager:
 
         # Compute IMU initial tilt statistics
         imu_stats = {
-            "present": ("/dog_imu_raw" in db_topic_names),
-            "frames": meta_info["topic_counts"].get("/dog_imu_raw", 0),
+            "topic": imu_topic_used,
+            "present": (imu_topic_used is not None and imu_topic_used in db_topic_names),
+            "frames": meta_info["topic_counts"].get(imu_topic_used, 0) if imu_topic_used else 0,
             "init_roll_deg": None,
             "init_pitch_deg": None,
             "init_tilt_deg": None,
@@ -790,16 +858,21 @@ class UnitreeB2BagRecorderManager:
         heavy_in_bag = sorted(t for t in db_topic_names if t in HEAVY_DERIVED_TOPICS)
         rtk_topics = {
             t: meta_info["topic_counts"].get(t, 0)
-            for t in ("/QXWZ/BESTPOSA", "/QXWZ/NAVSATFIX", "/QXWZ/HEADING2", "/QXWZ/RTK_INPUT_DATA")
+            for t in RTK_TOPIC_CANDIDATES
             if t in db_topic_names
         }
+        odom_frames = 0
+        for ot in ODOM_TOPIC_CANDIDATES:
+            if ot in meta_info["topic_counts"]:
+                odom_frames = meta_info["topic_counts"][ot]
+                break
 
         # Overall verdict
         issues = []
         status = "PASS"
         if not lidar_stats["present"] or lidar_stats["frames"] == 0:
             status = "WARN"
-            issues.append("未录制到 /rslidar_points 雷达点云数据")
+            issues.append("未录制到雷达点云数据 (/lidar_transfer / /front_lidar / /rear_lidar / /rslidar_points)")
         elif lidar_stats["scanned_timestamps"]:
             if lidar_stats["gt_100s"] > 0 or lidar_stats["gt_025s"] >= 5:
                 status = "FAIL"
@@ -854,7 +927,7 @@ class UnitreeB2BagRecorderManager:
             "split_count": split_count,
             "lidar": lidar_stats,
             "imu": imu_stats,
-            "odom_frames": meta_info["topic_counts"].get("/dog_odom", 0),
+            "odom_frames": odom_frames,
             "rtk_topics": rtk_topics,
             "heavy_topics": heavy_in_bag,
             "issues": issues,
@@ -992,11 +1065,31 @@ class UnitreeB2BagRecorderManager:
             except Exception:
                 pass
 
-        # 2. Parse config_unitree_b2.yaml
-        cfg_file = bag_path / "config_unitree_b2.yaml"
-        if not cfg_file.exists():
-            cfg_file = Path("/home/teamhd/WorkSpace/3D_Navigation/jezetek_navigation_release_ws/install/jezetek_plan_and_controller/share/jezetek_plan_and_controller/config/config_unitree_b2.yaml")
-        if cfg_file.exists():
+        # 2. Parse robot navigation config yaml (Agibot D1 Max first, fallback to Unitree B2)
+        cfg_file = None
+        for cfg_name in ("config_agibot_d1_max.yaml", "config_unitree_b2.yaml"):
+            cand = bag_path / cfg_name
+            if cand.exists():
+                cfg_file = cand
+                break
+            host_cand = HOST_WS / "install/jezetek_plan_and_controller/share/jezetek_plan_and_controller/config" / cfg_name
+            if host_cand.exists():
+                cfg_file = host_cand
+                break
+        if cfg_file is None:
+            for cfg_name in ("config_agibot_d1_max.yaml", "config_unitree_b2.yaml"):
+                c_yaml = f"/release_workspace/jezetek_navigation_ws/install/jezetek_plan_and_controller/share/jezetek_plan_and_controller/config/{cfg_name}"
+                try:
+                    res_cp = subprocess.run(
+                        ["docker", "cp", f"{DOCKER_CONTAINER}:{c_yaml}", str(bag_path / cfg_name)],
+                        capture_output=True, timeout=5
+                    )
+                    if res_cp.returncode == 0 and (bag_path / cfg_name).exists():
+                        cfg_file = bag_path / cfg_name
+                        break
+                except Exception:
+                    pass
+        if cfg_file and cfg_file.exists():
             result["has_config"] = True
             try:
                 cfg_text = cfg_file.read_text(encoding="utf-8", errors="ignore")
@@ -1014,6 +1107,10 @@ class UnitreeB2BagRecorderManager:
                         result["config_summary"]["default_velocity_percentage"] = line.split(":", 1)[1].strip()
                     elif line.startswith("dynamic_obstacles_ranges:"):
                         result["config_summary"]["dynamic_obstacles_ranges"] = line.split(":", 1)[1].strip()
+                    elif line.startswith("local_planner:"):
+                        result["config_summary"]["local_planner"] = line.split(":", 1)[1].strip()
+                    elif line.startswith("min_obstacle_dist:"):
+                        result["config_summary"]["min_obstacle_dist"] = line.split(":", 1)[1].strip()
             except Exception:
                 pass
 
@@ -1064,9 +1161,10 @@ class UnitreeB2BagRecorderManager:
             q_status = quality.get("status")
             ql = quality.get("lidar") or {}
             qi = quality.get("imu") or {}
+            lidar_name = ql.get("topic") or "雷达点云"
             if q_status == "FAIL":
                 recs.append(
-                    f"🔴 录包质量不合格：/rslidar_points 发生严重丢帧（>0.25s 断档 {ql.get('gt_025s')} 次，"
+                    f"🔴 录包质量不合格：{lidar_name} 发生严重丢帧（>0.25s 断档 {ql.get('gt_025s')} 次，"
                     f">1.0s 大断档 {ql.get('gt_100s')} 次，最大断档 {ql.get('max_dt_s')}s，约丢 {ql.get('est_dropped')} 帧）。"
                     f"不建议用此包离线建图，容易出现里程计跳步和地图分层！"
                 )
@@ -1074,7 +1172,7 @@ class UnitreeB2BagRecorderManager:
                 recs.append(f"🟡 录包质量需注意：{quality.get('summary')}")
             else:
                 recs.append(
-                    f"🟢 录包质量合格：/rslidar_points 共 {ql.get('frames')} 帧（{ql.get('avg_hz')} Hz），"
+                    f"🟢 录包质量合格：{lidar_name} 共 {ql.get('frames')} 帧（{ql.get('avg_hz')} Hz），"
                     f">0.25s 断档 0 次，最大帧间隔 {ql.get('max_dt_s')}s。"
                 )
             for iss in quality.get("issues") or []:
@@ -1086,13 +1184,12 @@ class UnitreeB2BagRecorderManager:
                 )
 
         if result["dwa_empty_count"] > 0:
-            recs.append(f"⚠️ 检测到 {result['dwa_empty_count']} 次 DWA 局部候选轨迹因避障碰撞全部判空（Unitree B2 出现停障或转弯死锁）。")
-            recs.append("💡 调参建议 1: 检查 /cloud_dynamic_map 是否有地面杂点或斜坡噪点侵入机身包围盒。可在 config_unitree_b2.yaml 中检查 ground_points_threshold 或 ground_z_coordinate。")
-            recs.append(f"💡 调参建议 2: 检查机器狗包围盒 robot_size（当前为 {result['config_summary'].get('robot_size', '[1.098, 0.45, 0.645]')}）。若在窄道通行，可将宽度 0.45 适当微调至 0.42~0.44。")
-            recs.append("💡 调参建议 3: 将 det_omega 从当前值适当调细（如 0.2 -> 0.1 或 0.05），增加局部转向采样弧线密度，更容易搜出安全无碰撞通道。")
-            recs.append("💡 调参建议 4: 将 predict_time 从 3.0s 适度调至 1.5s~2.0s，避免远处障碍物过早误杀当下合理的转向起步路径。")
+            recs.append(f"⚠️ 检测到 {result['dwa_empty_count']} 次局部候选轨迹因避障碰撞判空（出现停障或转弯死锁）。")
+            recs.append("💡 调参建议 1: 检查 /cloud_dynamic_map 是否有地面杂点或斜坡噪点侵入机身包围盒，可在 config_agibot_d1_max.yaml 中检查 dynamic_ground_threshold / ground_points_threshold。")
+            recs.append(f"💡 调参建议 2: 检查机器狗包围盒 robot_size（当前为 {result['config_summary'].get('robot_size', '[0.93, 0.7, 0.585]')}）。若在窄道通行，可核实宽度及 min_obstacle_dist 参数。")
+            recs.append("💡 调参建议 3: 检查局部规划器参数（TEB min_obstacle_dist / DWA det_omega 与 predict_time），适当提高窄道绕行裕度。")
         elif result["has_planner_log"]:
-            recs.append("✅ 规划器未出现 DWA 轨迹全盘清空的死锁情况，局部避障候选轨迹正常生成。")
+            recs.append("✅ 规划器未出现局部轨迹全盘清空的死锁情况，局部避障候选轨迹正常生成。")
 
         if not result["has_planner_log"]:
             recs.append("ℹ️ 该包未包含独立的 unitree_b2_planner.log（若为纯建图/RTK 原始数据包则正常）。")
@@ -1325,8 +1422,12 @@ class UnitreeB2RequestHandler(BaseHTTPRequestHandler):
 
         # API: Mapping Monitor Start
         if path == "/api/monitor/start":
+            script = MONITOR_BASE / "start.sh"
+            if not script.exists():
+                self.send_json({"success": False, "message": "当前机器狗未安装 mapping_monitor 性能监控组件"})
+                return
             map_name = req_json.get("map_name", "").strip()
-            cmd = [str(MONITOR_BASE / "start.sh")]
+            cmd = [str(script)]
             if map_name:
                 cmd.append(map_name)
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
@@ -1336,8 +1437,12 @@ class UnitreeB2RequestHandler(BaseHTTPRequestHandler):
 
         # API: Mapping Monitor Stop
         if path == "/api/monitor/stop":
+            script = MONITOR_BASE / "stop.sh"
+            if not script.exists():
+                self.send_json({"success": False, "message": "当前机器狗未安装 mapping_monitor 性能监控组件"})
+                return
             map_name = req_json.get("map_name", "").strip()
-            cmd = [str(MONITOR_BASE / "stop.sh")]
+            cmd = [str(script)]
             if map_name:
                 cmd.append(map_name)
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -1353,11 +1458,15 @@ class UnitreeB2RequestHandler(BaseHTTPRequestHandler):
 
         # API: Mapping Monitor Analyze Existing Map
         if path == "/api/monitor/analyze":
+            script = MONITOR_BASE / "analyze.sh"
+            if not script.exists():
+                self.send_json({"success": False, "message": "当前机器狗未安装 mapping_monitor 性能监控组件"})
+                return
             map_name = req_json.get("map_name", "").strip()
             if not map_name or ".." in map_name or "/" in map_name:
                 self.send_json({"success": False, "message": "请选择或输入有效地图名"})
                 return
-            res = subprocess.run([str(MONITOR_BASE / "analyze.sh"), map_name], capture_output=True, text=True, timeout=60)
+            res = subprocess.run([str(script), map_name], capture_output=True, text=True, timeout=60)
             ok = (res.returncode == 0)
             sname, text = monitor_read_report("")
             self.send_json({
@@ -1372,11 +1481,12 @@ class UnitreeB2RequestHandler(BaseHTTPRequestHandler):
 
 
 
-MONITOR_BASE = Path("/home/teamhd/mapping_monitor")
+MONITOR_BASE = Path(os.environ.get("BAG_MONITOR_BASE", str(Path(BASE_DIR) / "mapping_monitor")))
 PCDS_BASE = HOST_WS / "pcds"
 
 
 def monitor_get_status():
+    available = (MONITOR_BASE / "start.sh").exists()
     pid_file = MONITOR_BASE / ".monitor.pid"
     cur_file = MONITOR_BASE / ".current_session"
     running = False
@@ -1416,6 +1526,7 @@ def monitor_get_status():
                 maps.append(d.name)
 
     return {
+        "available": available,
         "running": running,
         "pid": pid,
         "session_dir": session_dir,
@@ -1447,11 +1558,20 @@ def monitor_read_report(session_name=""):
 def run_server(port=DEFAULT_PORT):
     server_address = ("0.0.0.0", port)
     httpd = ThreadingHTTPServer(server_address, UnitreeB2RequestHandler)
+    ips = []
+    try:
+        out = subprocess.check_output(["hostname", "-I"], text=True, timeout=2).strip()
+        ips = [ip for ip in out.split() if ":" not in ip]
+    except Exception:
+        pass
     print("=" * 64)
-    print(" Unitree B2 / TeamHD ARM ROS 2 Bag Web Recorder is RUNNING")
-    print(f" Access URL (Ethernet): http://10.2.5.154:{port}")
-    print(f" Access URL (WiFi)    : http://192.168.12.165:{port}")
-    print(f" Access URL (Eth0)    : http://192.168.123.100:{port}")
+    print(" Agibot D1 Max / Orin NX ROS 2 Bag Web Recorder is RUNNING")
+    if ips:
+        for ip in ips:
+            print(f" Access URL           : http://{ip}:{port}")
+    else:
+        print(f" Access URL           : http://192.168.168.100:{port}")
+    print(f" Docker Container     : {DOCKER_CONTAINER}")
     print(f" Bag Storage Location : {recorder_mgr.bag_dir}")
     print(f" Convenience Symlink  : {SYMLINK_ROSBAGS}")
     print("=" * 64)

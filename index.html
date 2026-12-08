@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Unitree B2 ROS 2 录包与导航诊断看板</title>
+  <title>Agibot D1 Max ROS 2 录包与导航诊断看板</title>
   <script src="/static/mqtt.min.js"></script>
   <style>
     :root {
@@ -482,8 +482,8 @@
     <!-- Header -->
     <div class="header">
       <div class="header-title">
-        <h1>🐕 Unitree B2 录包与导航诊断看板</h1>
-        <div class="header-sub">TeamHD ARM 主控 (10.2.5.154 / 192.168.12.165) | ROS 2 Humble | 实时雷达与调参诊断</div>
+        <h1>🐕 Agibot D1 Max 录包与导航诊断看板</h1>
+        <div class="header-sub">Orin NX 主控 | ROS 2 Humble (Zenoh) | 实时雷达与调参诊断</div>
       </div>
       <div>
         <span id="status-badge" class="badge badge-online">● 服务在线</span>
@@ -591,9 +591,9 @@
       <div class="radar-canvas-wrap">
         <canvas id="nav-radar-canvas" width="860" height="380"></canvas>
         <div class="radar-legend">
-          <span><span class="dot dot-robot"></span>B2 机身 (1.098×0.45m)</span>
+          <span><span class="dot dot-robot"></span>D1 Max 机身 (0.93×0.70m)</span>
           <span><span class="dot dot-path"></span>全局参考路径</span>
-          <span><span class="dot dot-traj"></span>局部 DWA 轨迹</span>
+          <span><span class="dot dot-traj"></span>局部规划轨迹</span>
           <span><span class="dot dot-obs"></span>动态避障障碍点</span>
           <span><span class="dot dot-target"></span>前瞻目标点</span>
         </div>
@@ -683,14 +683,14 @@
       <div class="input-group">
         <label class="input-label" for="bag-name-input">包文件名 (可自定义或留空自动生成)</label>
         <div style="display: flex; gap: 8px;">
-          <input type="text" id="bag-name-input" class="input-text" placeholder="b2_bag_YYYYMMDD_HHMMSS">
+          <input type="text" id="bag-name-input" class="input-text" placeholder="agibot_bag_YYYYMMDD_HHMMSS">
           <button class="btn btn-secondary btn-sm" onclick="resetBagName()">重置时间</button>
         </div>
       </div>
 
       <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 8px;">
         <button id="btn-oneclick-rtk" class="btn btn-primary" style="width: 100%; background: linear-gradient(135deg, #16a34a, #0284c7); font-weight: 700; padding: 11px 14px;" onclick="oneClickRecordRawRtk()">
-          🚀 一键安全录制：原始传感器 + RTK 精简包 (10话题 · 2GB分片 · 防丢帧)
+          🚀 一键安全录制：原始传感器 + RTK 精简包 (8话题 · 2GB分片 · 防丢帧)
         </button>
         <div style="font-size: 0.78rem; color: #475569; text-align: center;">
           💡 <b>防斜漂提示：</b>开录后请让狗在平地<b>静止站稳 5 秒再起步</b>；停录后自动体检雷达丢帧与初始倾角。
@@ -735,19 +735,19 @@
       <!-- Quick presets -->
       <div class="filter-chips">
         <span class="chip chip-diag" onclick="applyPreset('raw_rtk')">🚀 原始传感器+RTK精简包 (防丢帧推荐)</span>
-        <span class="chip" onclick="applyPreset('rtk_offline')">📡 原始+RTK+LIO里程计</span>
-        <span class="chip" onclick="applyPreset('lio')">📍 仅激光+IMU+里程计 (最轻)</span>
-        <span class="chip" onclick="applyPreset('rtk_full')">📦 18话题全量 (含动态点云·长包慎用)</span>
+        <span class="chip" onclick="applyPreset('rtk_offline')">📡 双原始雷达+RTK+LIO里程计</span>
+        <span class="chip" onclick="applyPreset('lio')">📍 仅融合雷达+IMU+里程计 (最轻)</span>
+        <span class="chip" onclick="applyPreset('rtk_full')">📦 全量传感器+建图导航 (含动态点云·慎用)</span>
         <span class="chip" onclick="applyPreset('nav_diag')">🎯 导航调参诊断包</span>
         <span class="chip" onclick="applyPreset('slam')">🗺️ 建图+PGO</span>
-        <span class="chip" onclick="applyPreset('video_rtk')">🛰️ 视频与RTK (高带宽)</span>
+        <span class="chip" onclick="applyPreset('video_rtk')">🛰️ 压缩图像与RTK</span>
         <span class="chip" onclick="selectAll(true)">全选</span>
         <span class="chip" onclick="selectAll(false)">清空</span>
       </div>
 
       <!-- Search bar -->
       <div class="filter-bar">
-        <input type="text" id="topic-search" class="input-text" placeholder="🔍 快速搜索话题 (例如: rslidar, dog_imu, odom, cloud, planner)..." oninput="renderTopics()">
+        <input type="text" id="topic-search" class="input-text" placeholder="🔍 快速搜索话题 (例如: lidar_transfer, imu_central, dog_odom, rtk, planner)..." oninput="renderTopics()">
       </div>
 
       <!-- Topic List -->
@@ -759,7 +759,7 @@
     <!-- Saved Bags Card -->
     <div class="card">
       <div class="card-title">
-        <span>已录制包管理 (存储位置: ~/WorkSpace/3D_Navigation/.../recordings 软链接: ~/rosbags)</span>
+        <span>已录制包管理 <span id="bag-storage-dir" style="font-size: 0.78rem; font-weight: normal; color: var(--text-muted);"></span></span>
         <button class="btn btn-secondary btn-sm" onclick="fetchBags()">🔄 刷新列表</button>
       </div>
       <div id="bags-list">
@@ -812,69 +812,72 @@
       '/front_videohub/videostream',
       '/back_videohub/videostream',
       '/panorama_videohub/videostream',
+      '/front_camera/image',
+      '/rear_camera/image',
+      '/lidar_fused_full',
       '/point_in_map'
     ]);
     let storageCapsInitialized = false;
     let stillnessTimerHandle = null;
     let stillnessStartLocalMs = 0;
 
-    // Presets for Unitree B2 ROS 2
+    // Presets for Agibot D1 Max ROS 2
     const presets = {
       raw_rtk: [
-        '/rslidar_points',
-        '/dog_imu_raw',
+        '/lidar_transfer',
+        '/imu_driver/imu_central',
         '/dog_odom',
-        '/QXWZ/RTK_INPUT_DATA',
-        '/QXWZ/BESTPOSA',
-        '/QXWZ/HEADING2',
-        '/QXWZ/NAVSATFIX',
-        '/rtk_status',
+        '/rtk_pvh',
+        '/uni_best_nav',
+        '/uni_heading',
         '/tf',
         '/tf_static'
       ],
       rtk_offline: [
-        '/rslidar_points',
-        '/dog_imu_raw',
+        '/lidar_transfer',
+        '/front_lidar',
+        '/rear_lidar',
+        '/imu_driver/imu_central',
         '/dog_odom',
-        '/QXWZ/RTK_INPUT_DATA',
-        '/QXWZ/BESTPOSA',
-        '/QXWZ/HEADING2',
-        '/QXWZ/NAVSATFIX',
+        '/rtk_pvh',
+        '/uni_best_nav',
+        '/uni_heading',
         '/aft_mapped_to_init',
+        '/odom/current_pose',
         '/tf',
         '/tf_static'
       ],
       lio: [
-        '/rslidar_points',
-        '/dog_imu_raw',
+        '/lidar_transfer',
+        '/imu_driver/imu_central',
         '/dog_odom',
         '/tf',
         '/tf_static'
       ],
       rtk_full: [
-        '/rslidar_points',
-        '/dog_imu_raw',
+        '/lidar_transfer',
+        '/front_lidar',
+        '/rear_lidar',
+        '/imu_driver/imu_central',
         '/dog_odom',
-        '/QXWZ/RTK_INPUT_DATA',
-        '/QXWZ/BESTPOSA',
-        '/QXWZ/HEADING2',
-        '/QXWZ/NAVSATFIX',
-        '/rtk_status',
+        '/odom/current_pose',
+        '/rtk_pvh',
+        '/uni_best_nav',
+        '/uni_heading',
         '/aft_mapped_to_init',
         '/tf',
         '/tf_static',
-        '/pgo/odom',
         '/cloud_dynamic_map',
         '/planner/path_markers',
         '/planner/robot_marker',
         '/planner/navigation_state',
-        '/path',
-        '/best_trajectory'
+        '/path'
       ],
       nav_diag: [
-        '/rslidar_points',
-        '/dog_imu_raw',
+        '/lidar_transfer',
+        '/imu_driver/imu_central',
         '/dog_odom',
+        '/odom/current_pose',
         '/tf',
         '/tf_static',
         '/aft_mapped_to_init',
@@ -883,30 +886,28 @@
         '/planner/robot_marker',
         '/planner/navigation_state',
         '/path',
-        '/best_trajectory',
-        '/pgo/odom'
+        '/meb/pred_path',
+        '/cmd_vel'
       ],
       slam: [
-        '/rslidar_points',
-        '/dog_imu_raw',
+        '/lidar_transfer',
+        '/imu_driver/imu_central',
         '/dog_odom',
         '/tf',
+        '/tf_static',
         '/aft_mapped_to_init',
         '/Laser_map',
-        '/pgo/odom',
-        '/pgo/combined_cloud'
+        '/odom/slam_odom'
       ],
       video_rtk: [
-        '/rslidar_points',
-        '/dog_imu_raw',
+        '/lidar_transfer',
+        '/imu_driver/imu_central',
         '/dog_odom',
-        '/front_videohub/videostream',
-        '/back_videohub/videostream',
-        '/QXWZ/RTK_INPUT_DATA',
-        '/QXWZ/BESTPOSA',
-        '/QXWZ/HEADING2',
-        '/QXWZ/NAVSATFIX',
-        '/gps'
+        '/front_camera/image_compressed',
+        '/rear_camera/image_compressed',
+        '/rtk_pvh',
+        '/uni_best_nav',
+        '/uni_heading'
       ]
     };
 
@@ -914,7 +915,7 @@
       const now = new Date();
       const pad = (n) => String(n).padStart(2, '0');
       const ts = `${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-      document.getElementById('bag-name-input').value = `b2_bag_${ts}`;
+      document.getElementById('bag-name-input').value = `agibot_bag_${ts}`;
     }
 
     function updateHeavyTopicWarning() {
@@ -990,6 +991,11 @@
           }
         }
 
+        if (data.bag_dir) {
+          const dirEl = document.getElementById('bag-storage-dir');
+          if (dirEl) dirEl.textContent = `(${data.bag_dir})`;
+        }
+
         if (data.storage) {
           const minsText = data.storage.est_minutes_at_15mbs !== undefined
             ? ` · 约可录 ${data.storage.est_minutes_at_15mbs} 分钟`
@@ -1021,7 +1027,7 @@
           isRecording = true;
           stateBox.classList.add('active');
           stateText.textContent = '🔴 录制中...';
-          bagNameText.textContent = '当前包: ' + (data.bag_name || 'Unitree B2 录制中');
+          bagNameText.textContent = '当前包: ' + (data.bag_name || 'Agibot D1 Max 录制中');
           statusBadge.textContent = '● 录制中';
           statusBadge.className = 'badge badge-recording';
           btnStart.style.display = 'none';
@@ -1072,7 +1078,7 @@
 
     async function fetchTopics(forceRefresh = false) {
       const listEl = document.getElementById('topic-list');
-      listEl.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--text-muted);">正在扫描 ROS 2 话题 (带 FastDDS 支持)...</div>';
+      listEl.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--text-muted);">正在扫描 ROS 2 话题 (Zenoh)...</div>';
       try {
         const res = await fetch('/api/topics' + (forceRefresh ? '?refresh=1' : ''));
         const data = await res.json();
@@ -1354,7 +1360,7 @@
       const title = document.getElementById('diag-modal-title');
       const content = document.getElementById('diag-modal-content');
       title.textContent = `🩺 录包质量体检: ${name}`;
-      content.innerHTML = '<div style="text-align: center; padding: 30px;"><div style="font-size:1.1rem;">⏳ 正在极速扫描 /rslidar_points 帧间隔与开录初始倾角...</div></div>';
+      content.innerHTML = '<div style="text-align: center; padding: 30px;"><div style="font-size:1.1rem;">⏳ 正在极速扫描雷达帧间隔与开录初始倾角...</div></div>';
       modal.style.display = 'flex';
 
       try {
@@ -1451,11 +1457,11 @@
         if (d.config_summary && Object.keys(d.config_summary).length > 0) {
           cfgHtml = `
             <div style="margin-top:10px; background:#f1f5f9; border-radius:6px; padding:10px; font-size:0.82rem;">
-              <div style="font-weight:600; color:#334155; margin-bottom:4px;">⚙️ 录制时生效的 Unitree B2 关键几何与规划参数:</div>
+              <div style="font-weight:600; color:#334155; margin-bottom:4px;">⚙️ 录制时生效的关键几何与规划参数:</div>
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px; font-family:monospace;">
-                <div>robot_size: <b>${d.config_summary.robot_size || '[1.098, 0.45, 0.645]'}</b></div>
+                <div>robot_size: <b>${d.config_summary.robot_size || '[0.93, 0.7, 0.585]'}</b></div>
                 <div>predict_time: <b>${d.config_summary.predict_time || '3.0'}</b></div>
-                <div>det_omega: <b>${d.config_summary.det_omega || '0.2'}</b></div>
+                <div>local_planner: <b>${d.config_summary.local_planner || 'teb'}</b></div>
                 <div>ground_thresh: <b>${d.config_summary.ground_points_threshold || '2'}</b></div>
               </div>
             </div>
@@ -1473,7 +1479,7 @@
             ${cfgHtml}
             ${samplesHtml}
             <div style="margin-top:14px;">
-              <div style="font-weight:700; font-size:0.95rem; color:#1e293b; margin-bottom:8px;">💡 体检与调参建议 (Unitree B2):</div>
+              <div style="font-weight:700; font-size:0.95rem; color:#1e293b; margin-bottom:8px;">💡 体检与调参建议:</div>
               <ul style="padding-left:20px; line-height:1.6; color:#1e293b;">
                 ${recHtml}
               </ul>
@@ -1524,7 +1530,7 @@
       lastMouseX: 0,
       lastMouseY: 0,
       robotPose: { x: 0, y: 0, yaw: 0, vx: 0, vy: 0, wz: 0 },
-      robotBox: { length: 1.098, width: 0.45 },
+      robotBox: { length: 0.93, width: 0.70 },
       globalPath: [],
       localTrajectory: [],
       dynamicObstacles: [],
@@ -1778,7 +1784,7 @@
         console.warn('MQTT client library not ready yet.');
         return;
       }
-      const host = window.location.hostname || '10.2.5.154';
+      const host = window.location.hostname || '192.168.168.100';
       const mqttUrl = `ws://${host}:9001`;
       const badge = document.getElementById('radar-mqtt-badge');
 
@@ -1902,6 +1908,13 @@
       try {
         const resp = await fetch('/api/monitor/status');
         const data = await resp.json();
+        const monCard = document.getElementById('mapping-monitor-card');
+        if (monCard && data.available === false) {
+          monCard.style.display = 'none';
+          return;
+        } else if (monCard) {
+          monCard.style.display = '';
+        }
         const badge = document.getElementById('mon-badge');
         const btnStart = document.getElementById('btn-mon-start');
         const btnStop = document.getElementById('btn-mon-stop');
@@ -1979,6 +1992,13 @@
       try {
         const resp = await fetch('/api/monitor/report?session=' + encodeURIComponent(sessionName));
         const data = await resp.json();
+        const monCard = document.getElementById('mapping-monitor-card');
+        if (monCard && data.available === false) {
+          monCard.style.display = 'none';
+          return;
+        } else if (monCard) {
+          monCard.style.display = '';
+        }
         if (data.success && data.report) {
           document.getElementById('monitor-report-box').textContent = data.report;
         }
