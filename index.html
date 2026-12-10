@@ -192,6 +192,7 @@
     .dot-path { background: #10b981; }
     .dot-traj { background: #f59e0b; }
     .dot-obs { background: #ef4444; }
+    .dot-scan { background: #38bdf8; }
     .dot-target { background: #a855f7; }
 
     .radar-zoom-controls {
@@ -633,7 +634,9 @@
           <span>🗺️ 实时导航规划与避障透视雷达</span>
           <span id="radar-mqtt-badge" class="badge badge-warn">MQTT 连接中...</span>
         </div>
-        <div style="display: flex; gap: 6px;">
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+          <button class="btn btn-primary btn-sm" id="btn-radar-scan" onclick="toggleRadarScan()">📡 激光扫描: 开</button>
+          <button class="btn btn-primary btn-sm" id="btn-radar-dyn" onclick="toggleRadarDyn()">🧱 障碍点云: 开</button>
           <button class="btn btn-secondary btn-sm" id="btn-radar-follow" onclick="toggleRadarFollow()">🐶 跟随狗身: 开</button>
           <button class="btn btn-secondary btn-sm" onclick="resetRadarView()">🎯 复位视角</button>
         </div>
@@ -668,9 +671,10 @@
         <canvas id="nav-radar-canvas" width="860" height="380"></canvas>
         <div class="radar-legend">
           <span><span class="dot dot-robot"></span>D1 Max 机身 (0.93×0.70m)</span>
+          <span><span class="dot dot-scan"></span>实时激光扫描</span>
+          <span><span class="dot dot-obs"></span>动态避障障碍点</span>
           <span><span class="dot dot-path"></span>全局参考路径</span>
           <span><span class="dot dot-traj"></span>局部规划轨迹</span>
-          <span><span class="dot dot-obs"></span>动态避障障碍点</span>
           <span><span class="dot dot-target"></span>前瞻目标点</span>
         </div>
         <div class="radar-zoom-controls">
@@ -1617,9 +1621,35 @@
       globalPath: [],
       localTrajectory: [],
       dynamicObstacles: [],
+      scanPoints: [],
+      scanSource: '',
+      showScan: true,
+      showDynObs: true,
+      lastMqttOdomTs: 0,
+      lastMqttDynTs: 0,
       targetPoint: null,
       navState: 'runtime_ready'
     };
+
+    function toggleRadarScan() {
+      radar.showScan = !radar.showScan;
+      const btn = document.getElementById('btn-radar-scan');
+      if (btn) {
+        btn.textContent = radar.showScan ? '📡 激光扫描: 开' : '📡 激光扫描: 关';
+        btn.className = radar.showScan ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+      }
+      drawRadar();
+    }
+
+    function toggleRadarDyn() {
+      radar.showDynObs = !radar.showDynObs;
+      const btn = document.getElementById('btn-radar-dyn');
+      if (btn) {
+        btn.textContent = radar.showDynObs ? '🧱 障碍点云: 开' : '🧱 障碍点云: 关';
+        btn.className = radar.showDynObs ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+      }
+      drawRadar();
+    }
 
     function initRadar() {
       radar.canvas = document.getElementById('nav-radar-canvas');
@@ -1795,14 +1825,18 @@
         ctx.stroke();
       }
 
-      // 5. Draw Dynamic Obstacles (Red dots)
-      if (radar.dynamicObstacles.length > 0) {
-        ctx.fillStyle = '#ef4444';
+      // 5. Draw Dynamic Obstacles (/cloud_dynamic_map in world frame, Red dots)
+      if (radar.showDynObs && radar.dynamicObstacles.length > 0) {
         for (let i = 0; i < radar.dynamicObstacles.length; i++) {
           const obs = radar.dynamicObstacles[i];
           const pt = worldToScreen(obs[0], obs[1]);
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.25)';
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
+          ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ef4444';
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 2.3, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -1817,11 +1851,22 @@
         ctx.stroke();
       }
 
-      // 7. Draw Robot Footprint & Heading (Blue/White box)
+      // 7. Draw Robot Footprint, Live Laser Scan (base_link frame) & Heading
       const rScreen = worldToScreen(radar.robotPose.x, radar.robotPose.y);
       ctx.save();
       ctx.translate(rScreen.x, rScreen.y);
       ctx.rotate(-radar.robotPose.yaw);
+
+      // Live lidar / laser_scan points in base_link frame (Cyan)
+      if (radar.showScan && radar.scanPoints.length > 0) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.82)';
+        for (let i = 0; i < radar.scanPoints.length; i++) {
+          const sp = radar.scanPoints[i];
+          const px = sp[0] * radar.scale;
+          const py = -sp[1] * radar.scale;
+          ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+        }
+      }
 
       const halfL = (radar.robotBox.length / 2) * radar.scale;
       const halfW = (radar.robotBox.width / 2) * radar.scale;
@@ -1906,6 +1951,7 @@
           const data = JSON.parse(str);
 
           if (topic === 'lio/odom') {
+            radar.lastMqttOdomTs = Date.now();
             const p = data.pose?.position;
             const q = data.pose?.orientation;
             const tw = data.twist?.linear;
@@ -1953,8 +1999,9 @@
             document.getElementById('telem-state').textContent = translateNavState(radar.navState);
           } else if (topic === 'planner/dynamic_obstacles') {
             if (Array.isArray(data.points)) {
+              radar.lastMqttDynTs = Date.now();
               radar.dynamicObstacles = data.points;
-              document.getElementById('telem-obs').textContent = `${data.points.length} 点`;
+              updateRadarObsDisplay();
             }
           }
         } catch (e) {
@@ -1973,6 +2020,41 @@
         'runtime_unready': '运行时未就绪'
       };
       return map[st] || st;
+    }
+
+    function updateRadarObsDisplay() {
+      const el = document.getElementById('telem-obs');
+      if (!el) return;
+      el.textContent = `${radar.dynamicObstacles.length} 障 / ${radar.scanPoints.length} 扫`;
+    }
+
+    let liveRadarInFlight = false;
+    async function fetchLiveRadar() {
+      if (liveRadarInFlight) return;
+      liveRadarInFlight = true;
+      try {
+        const res = await fetch('/api/radar/live');
+        const d = await res.json();
+        const now = Date.now();
+        if (Array.isArray(d.scan_pts)) {
+          radar.scanPoints = d.scan_pts;
+          radar.scanSource = d.scan_source || '';
+        }
+        if (Array.isArray(d.dyn_pts) && (now - radar.lastMqttDynTs > 2500)) {
+          radar.dynamicObstacles = d.dyn_pts;
+        }
+        if (Array.isArray(d.pose) && d.pose.length >= 3 && (now - radar.lastMqttOdomTs > 3000)) {
+          radar.robotPose.x = d.pose[0];
+          radar.robotPose.y = d.pose[1];
+          radar.robotPose.yaw = d.pose[2];
+          updateTelemetryDisplay();
+        }
+        updateRadarObsDisplay();
+      } catch (e) {
+        // ignore transient error
+      } finally {
+        liveRadarInFlight = false;
+      }
     }
 
     function updateTelemetryDisplay() {
@@ -2228,6 +2310,8 @@
       fetchBags();
       initRadar();
       initMQTT();
+      fetchLiveRadar();
+      setInterval(fetchLiveRadar, 250);
       setInterval(fetchStatus, 1500);
       fetchMonitorStatus();
       setInterval(fetchMonitorStatus, 1000);

@@ -1204,12 +1204,129 @@ class UnitreeB2BagRecorderManager:
         return True, "诊断分析完成", result
 
 
+class LiveRadarManager:
+    """On-demand ROS 2 radar streamer (/laser_scan + /cloud_dynamic_map) with idle auto-stop."""
+
+    def __init__(self, base_dir: Path, docker_container: str, ros_setup_cmd: str):
+        self.script_path = Path(base_dir) / "radar_bridge.py"
+        self.docker_container = docker_container
+        self.ros_setup_cmd = ros_setup_cmd
+        self.lock = threading.Lock()
+        self.proc = None
+        self.latest_frame = {"ts": 0, "dyn_pts": [], "scan_pts": [], "scan_source": "", "pose": None}
+        self.last_client_ts = 0.0
+        self._watchdog_started = False
+
+    def _is_container_running(self):
+        try:
+            res = subprocess.run(
+                ["docker", "ps", "--format", "{{.Names}}"],
+                capture_output=True, text=True, timeout=2
+            )
+            return self.docker_container in res.stdout.splitlines()
+        except Exception:
+            return False
+
+    def _ensure_running(self):
+        with self.lock:
+            if self.proc is not None and self.proc.poll() is None:
+                return
+            if not self.script_path.exists() or not self._is_container_running():
+                return
+            try:
+                subprocess.run(
+                    ["docker", "cp", str(self.script_path), f"{self.docker_container}:/tmp/_remote_bag_radar_bridge.py"],
+                    capture_output=True, timeout=4
+                )
+                cmd = [
+                    "docker", "exec", "-i", self.docker_container, "bash", "-c",
+                    f"{self.ros_setup_cmd} && exec python3 -u /tmp/_remote_bag_radar_bridge.py"
+                ]
+                self.proc = subprocess.Popen(
+                    cmd,
+                    start_new_session=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    bufsize=1,
+                )
+                threading.Thread(target=self._reader_loop, args=(self.proc,), daemon=True).start()
+                if not self._watchdog_started:
+                    self._watchdog_started = True
+                    threading.Thread(target=self._watchdog_loop, daemon=True).start()
+            except Exception as e:
+                print(f"[LiveRadar] Start error: {e}", flush=True)
+                self.proc = None
+
+    def _reader_loop(self, proc):
+        try:
+            for line in iter(proc.stdout.readline, ""):
+                if not line:
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    data = json.loads(line)
+                    with self.lock:
+                        self.latest_frame = data
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _watchdog_loop(self):
+        while True:
+            time.sleep(3.0)
+            with self.lock:
+                if self.proc is None:
+                    continue
+                idle = time.time() - self.last_client_ts
+                if idle > 20.0:
+                    self._stop_locked()
+
+    def _stop_locked(self):
+        if self.proc is not None:
+            try:
+                subprocess.run(
+                    ["docker", "exec", self.docker_container, "pkill", "-2", "-f", "/tmp/_remote_bag_radar_bridge.py"],
+                    capture_output=True, timeout=3
+                )
+            except Exception:
+                pass
+            try:
+                self.proc.wait(timeout=2)
+            except Exception:
+                try:
+                    os.killpg(self.proc.pid, signal.SIGTERM)
+                except Exception:
+                    pass
+            self.proc = None
+
+    def stop(self):
+        with self.lock:
+            self._stop_locked()
+
+    def get_latest(self):
+        self.last_client_ts = time.time()
+        self._ensure_running()
+        with self.lock:
+            frame = dict(self.latest_frame)
+            frame["active"] = (self.proc is not None and self.proc.poll() is None)
+            return frame
+
+
 recorder_mgr = UnitreeB2BagRecorderManager()
 perf_mgr = PerfLogRecorder(
     base_dir=Path(BASE_DIR),
     docker_container=DOCKER_CONTAINER,
     ros_setup_cmd=ROS_SETUP_CMD,
     pcds_base=HOST_WS / "pcds",
+)
+radar_mgr = LiveRadarManager(
+    base_dir=Path(BASE_DIR),
+    docker_container=DOCKER_CONTAINER,
+    ros_setup_cmd=ROS_SETUP_CMD,
 )
 
 
@@ -1368,6 +1485,11 @@ class UnitreeB2RequestHandler(BaseHTTPRequestHandler):
             return
 
 
+        # API: Live Radar PointCloud & Dynamic Obstacles
+        if path == "/api/radar/live":
+            self.send_json(radar_mgr.get_latest())
+            return
+
         # API: Mapping Monitor Status
         if path == "/api/monitor/status":
             self.send_json(perf_mgr.get_status())
@@ -1516,6 +1638,7 @@ def run_server(port=DEFAULT_PORT):
         print("\n[Server] Shutting down gracefully...")
         recorder_mgr.stop_recording()
         perf_mgr.stop()
+        radar_mgr.stop()
         threading.Thread(target=httpd.shutdown).start()
 
     signal.signal(signal.SIGINT, sig_handler)
