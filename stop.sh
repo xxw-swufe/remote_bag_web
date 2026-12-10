@@ -28,7 +28,7 @@ if [ -f "$PID_FILE" ]; then
     fi
     rm -f "$PID_FILE"
 else
-    pkill -f "python3.*server.py" 2>/dev/null || true
+    pkill -f "$DIR/server.py" 2>/dev/null || true
 fi
 
 echo "✅ 录包服务已完全停止。"
