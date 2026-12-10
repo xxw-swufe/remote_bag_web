@@ -237,9 +237,13 @@ class UnitreeB2BagRecorderManager:
                     low = (comm + " " + args).lower()
                     if "ros2 bag" in low or "server.py" in low or "mqtt_bridge" in low:
                         continue
+                    # pointlio_mapping binary is shared by mapping and localization modes;
+                    # exclude localization mode (*_localizer.yaml / localizer_lio_*.py).
+                    if "localizer" in low:
+                        continue
                     for kw in SLAM_PROCESS_KEYWORDS:
                         if kw in low:
-                            label = comm if len(comm) > 2 else kw
+                            label = "pointlio_mapping" if "pointlio_mapping" in low else (comm if len(comm) > 2 else kw)
                             if label not in active:
                                 active.append(label)
                             break
